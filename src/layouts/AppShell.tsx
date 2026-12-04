@@ -391,18 +391,22 @@ function ProfileMenu({
         ) : null}
       </Link>
 
-      {!collapsed ? (
-        <div className="mt-2.5 border-t border-line-subtle pt-2">
-          <button
-            type="button"
-            onClick={() => void signOut()}
-            className="flex w-full items-center gap-2 whitespace-nowrap rounded-xl px-2 py-1.5 text-xs font-bold text-ink-muted transition-colors hover:bg-danger-bg hover:text-danger-ink"
-          >
-            <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            Sign out
-          </button>
-        </div>
-      ) : null}
+      <div className={cn("mt-2.5 border-t border-line-subtle pt-2", collapsed && "flex justify-center")}>
+        {/* Collapsed, it is an icon with its name kept for screen readers and the tooltip. */}
+        <button
+          type="button"
+          onClick={() => void signOut()}
+          title={collapsed ? "Sign out" : undefined}
+          aria-label={collapsed ? "Sign out" : undefined}
+          className={cn(
+            "flex items-center gap-2 whitespace-nowrap rounded-xl text-xs font-bold text-ink-muted transition-colors hover:bg-danger-bg hover:text-danger-ink",
+            collapsed ? "h-9 w-9 justify-center" : "min-h-[36px] w-full px-2 py-1.5",
+          )}
+        >
+          <LogOut className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          {collapsed ? null : "Sign out"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -462,8 +466,14 @@ export function AppShell() {
     if (!mobileOpen) return;
     const original = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // Escape closes the menu, as it does every other overlay.
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
     return () => {
       document.body.style.overflow = original;
+      window.removeEventListener("keydown", onKey);
     };
   }, [mobileOpen]);
 

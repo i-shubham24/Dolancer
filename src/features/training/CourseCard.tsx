@@ -15,7 +15,7 @@ import {
   PenLine,
   type LucideIcon,
 } from "lucide-react";
-import { CARD, cardMotion } from "@/components/app/card-styles";
+import { CARD } from "@/components/app/card-styles";
 import { cn } from "@/lib/cn";
 import type { Lesson } from "./api";
 
@@ -89,7 +89,9 @@ export function CourseCard({ lesson, index, match }: { lesson: Lesson; index: nu
   const required = !lesson.category;
   return (
     <motion.div
-      variants={cardMotion}
+      initial={reduceMotion ? false : { opacity: 0, y: 18 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ duration: 0.45, delay: Math.min(index * 0.05, 0.25), ease: [0.16, 1, 0.3, 1] }}
       whileHover={reduceMotion ? undefined : { y: -4 }}
       className="w-[262px] shrink-0 snap-start sm:w-[280px]"
     >

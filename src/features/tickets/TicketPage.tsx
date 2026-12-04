@@ -44,11 +44,14 @@ export function TicketPage() {
   });
 
   const items = messages.data ?? [];
+  const lastId = items[items.length - 1]?.id ?? null;
+  const ticketLoaded = Boolean(ticket.data);
   useEffect(() => {
-    // Scroll the message list itself, never the page around it.
+    // Scroll the message list itself, never the page around it. Runs again once the
+    // ticket arrives, because the list is not on screen until then.
     const list = scrollRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, [items.length]);
+  }, [lastId, ticketLoaded]);
 
   if (ticket.isLoading) {
     return (
@@ -135,6 +138,13 @@ export function TicketPage() {
               <Skeleton className="h-14 w-3/4 rounded-2xl" />
               <Skeleton className="ml-auto h-14 w-2/3 rounded-2xl" />
             </>
+          ) : messages.isError ? (
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <p className="text-sm font-bold">The conversation did not load.</p>
+              <button type="button" onClick={() => void messages.refetch()} className="min-h-[44px] px-3 text-xs font-bold text-primary">
+                Try again
+              </button>
+            </div>
           ) : (
             items.map((message) => {
               const mine = message.authorId === user?.id;

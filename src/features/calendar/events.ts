@@ -178,6 +178,11 @@ export function useCalendarEvents(options: { offers?: boolean } = {}) {
     events,
     activeProjects: active.data ?? [],
     isLoading: active.isLoading || ledger.isLoading,
-    isError: active.isError && ledger.isError,
+    // Either failing leaves the calendar missing dates, so either counts as an error.
+    isError: active.isError || ledger.isError,
+    retry: () => {
+      void active.refetch();
+      void ledger.refetch();
+    },
   };
 }

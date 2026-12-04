@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import { cleanName, cleanText } from "@/lib/input-safety";
 import { toUserError } from "@/lib/user-error";
 import { formatDateTime } from "@/lib/datetime";
 import { useProfile } from "@/features/dashboard/queries";
+import { useAuth } from "@/providers/AuthProvider";
 import {
   HOLD_HOURS,
   checkPayoutAccount,
@@ -57,9 +58,10 @@ export function AddMethodDialog({
   startKind: PayoutMethodKind;
 }) {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
   const profile = useProfile();
   const profileName = profile.data?.full_name ?? "";
-  const phone = profile.data?.whatsapp ?? "your phone";
+  const contactTarget = user?.email ?? "your email";
 
   const [kind, setKind] = useState<PayoutMethodKind>(replacing?.kind ?? startKind);
   const [vpa, setVpa] = useState("");
@@ -67,11 +69,20 @@ export function AddMethodDialog({
   const [account, setAccount] = useState("");
   const [account2, setAccount2] = useState("");
   const [ifsc, setIfsc] = useState("");
-  const [found, setFound] = useState<{ holderName: string; matches: boolean } | null>(null);
+  // The result of a check, with exactly what was checked. Saving sends that, never
+  // whatever the fields say now, so an edit after the check cannot slip through.
+  const [found, setFound] = useState<{ holderName: string; matches: boolean; checked: NewPayoutMethod } | null>(null);
   const [code, setCode] = useState("");
 
   const input: NewPayoutMethod =
     kind === "upi" ? { kind, vpa: vpa.trim() } : { kind, accountNumber: account, ifsc, holderName: holder };
+  const latestInput = useRef(input);
+  latestInput.current = input;
+
+  // The profile can arrive after the dialog opens; fill the holder name then.
+  useEffect(() => {
+    if (profileName) setHolder((current) => current || profileName);
+  }, [profileName]);
   const typed = newMethodProblem(input);
   const accountsDiffer = kind === "bank" && account2.length > 0 && account !== account2;
   const firstMethod = methods.length === 0;
@@ -85,11 +96,15 @@ export function AddMethodDialog({
 
   const check = useMutation({
     mutationFn: async () => {
-      const result = await checkPayoutAccount(input, profileName);
+      const checked = input;
+      const result = await checkPayoutAccount(checked, profileName);
       if (result.matches) await sendPayoutCode();
-      return result;
+      return { ...result, checked };
     },
-    onSuccess: (result) => setFound(result),
+    // A check that finishes after the details changed answers a question nobody is asking.
+    onSuccess: (result) => {
+      if (JSON.stringify(result.checked) === JSON.stringify(latestInput.current)) setFound(result);
+    },
     onError: (error: Error) => toast.error(toUserError(error, "Could not check that account. Try again.")),
   });
 
@@ -100,7 +115,10 @@ export function AddMethodDialog({
   });
 
   const save = useMutation({
-    mutationFn: () => savePayoutMethod(input, code, replacing?.id ?? null),
+    mutationFn: () => {
+      if (!found?.matches) throw new Error("Check the account first.");
+      return savePayoutMethod(found.checked, code, replacing?.id ?? null);
+    },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: qk.payouts.all() });
       const from = new Date(Date.now() + HOLD_HOURS * 3_600_000);
@@ -156,7 +174,8 @@ export function AddMethodDialog({
             </div>
           ) : null}
 
-          <div className="mt-4 space-y-3.5">
+          {/* Locked while a check runs, so the answer is about what is on screen. */}
+          <fieldset disabled={check.isPending} className="mt-4 space-y-3.5 disabled:opacity-70">
             {kind === "upi" ? (
               <Field id="vpa" label="UPI ID" hint="It looks like name@bank. Find it in your UPI app.">
                 <Input
@@ -236,7 +255,7 @@ export function AddMethodDialog({
                 ) : null}
               </>
             )}
-          </div>
+          </fieldset>
 
           {found ? (
             <div
@@ -260,7 +279,7 @@ export function AddMethodDialog({
 
           {found?.matches ? (
             <div className="mt-4">
-              <Field id="code" label={`Code sent to ${phone}`} hint={isDemo() ? "In the demo, any 6 digits work." : undefined}>
+              <Field id="code" label={`Code sent to ${contactTarget}`} hint={isDemo() ? "In the demo, any 6 digits work." : undefined}>
                 <div className="flex gap-2">
                   <Input
                     id="code"

@@ -1,15 +1,9 @@
 /**
  * Typed, validated environment access.
  *
- * Fails fast at boot rather than at first use, and refuses to start if anything
- * resembling a privileged key was wired in. The Supabase secret key carries
- * BYPASSRLS, which would dissolve the entire doer-anonymity boundary, so it is
- * quarantined to backend edge functions and must never reach a browser bundle.
- *
- * The detection patterns are assembled from fragments on purpose. Written as plain
- * literals they end up verbatim in the built bundle, which makes a simple
- * `grep sb_secret dist/` light up on this very file and hides a genuine leak in the
- * noise. Assembling them keeps `grep` on the bundle a meaningful check.
+ * Fails fast at boot rather than at first use, and enforces HTTPS for the live
+ * NestJS API in production. Screens configured values to ensure no server-side
+ * secret material is ever bundled into the browser.
  */
 
 const SECRET = "sec" + "ret";
@@ -36,40 +30,51 @@ function assertNotPrivileged(name: string, value: string): void {
   for (const [shape, description] of SECRET_SHAPES) {
     if (shape.test(value)) {
       throw new Error(
-        `${name} looks like ${description}. Only the publishable key belongs in this app. ` +
-          `Privileged keys bypass row level security and must stay in backend edge functions.`,
+        `${name} looks like ${description}. Only public/browser-safe config belongs in this app.`,
       );
     }
   }
 }
 
+function parseApiUrls(rawUrl: string): { apiBaseUrl: string; socketOrigin: string } {
+  const normalized = rawUrl.replace(/\/+$/, "");
+  let parsed: URL;
+  try {
+    parsed = new URL(normalized);
+  } catch {
+    throw new Error(`Invalid VITE_API_BASE_URL: "${rawUrl}". Must be a full URL.`);
+  }
+
+  if (import.meta.env.PROD && parsed.protocol !== "https:") {
+    throw new Error("VITE_API_BASE_URL must use https:// in production.");
+  }
+
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    throw new Error("VITE_API_BASE_URL must start with https:// or http://.");
+  }
+
+  const socketOrigin = normalized.replace(/\/api\/v\d+$/i, "") || parsed.origin;
+  return { apiBaseUrl: normalized, socketOrigin };
+}
+
 /**
- * Demo mode runs the whole app on built-in sample data with no backend, so the
- * product can be shown before Supabase is connected. It is the default: the app
- * talks to the real backend only when VITE_DEMO_MODE is exactly "false".
+ * Demo mode runs the whole app on built-in sample data with no backend. It is
+ * the default when VITE_DEMO_MODE is not explicitly "false".
  */
 const demoMode = import.meta.env.VITE_DEMO_MODE !== "false";
 
-// Demo mode never talks to Supabase, so neither value is required there. Anything
-// that is set still gets screened: a privileged key must not ship in a demo bundle
-// either.
-const supabaseUrl = demoMode
-  ? (import.meta.env.VITE_SUPABASE_URL ?? "").trim()
-  : required("VITE_SUPABASE_URL", import.meta.env.VITE_SUPABASE_URL);
-const supabasePublishableKey = demoMode
-  ? (import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY ?? "").trim()
-  : required(
-      "VITE_SUPABASE_PUBLISHABLE_KEY",
-      import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
-    );
+const rawApiBaseUrl = demoMode
+  ? (import.meta.env.VITE_API_BASE_URL ?? "").trim()
+  : required("VITE_API_BASE_URL", import.meta.env.VITE_API_BASE_URL);
 
-if (supabasePublishableKey) {
-  assertNotPrivileged("VITE_SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey);
+if (rawApiBaseUrl) {
+  assertNotPrivileged("VITE_API_BASE_URL", rawApiBaseUrl);
 }
 
-// Optional. Until set, the Turnstile component renders nothing and every form
-// behaves exactly as before. Screened like any other value: a privileged key
-// must never arrive through the browser bundle.
+const { apiBaseUrl, socketOrigin } = rawApiBaseUrl
+  ? parseApiUrls(rawApiBaseUrl)
+  : { apiBaseUrl: "", socketOrigin: "" };
+
 const turnstileSiteKey = (import.meta.env.VITE_TURNSTILE_SITE_KEY ?? "").trim();
 if (turnstileSiteKey) {
   assertNotPrivileged("VITE_TURNSTILE_SITE_KEY", turnstileSiteKey);
@@ -77,7 +82,7 @@ if (turnstileSiteKey) {
 
 export const env = {
   demoMode,
-  supabaseUrl,
-  supabasePublishableKey,
+  apiBaseUrl,
+  socketOrigin,
   turnstileSiteKey,
 } as const;

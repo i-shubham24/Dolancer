@@ -5,12 +5,11 @@ import type { SkillOption } from "@/features/skills/api";
 import type { Ticket, TicketMessage } from "@/features/tickets/api";
 import type { LessonDetail, LessonQuestion } from "@/features/training/api";
 import type {
-  DoerApplicationRow,
   KycStatus,
   NotificationRow,
   ProfileRow,
 } from "@/types/database";
-import type { DoerGateState, DoerProject, EarningsSummary, PoolOffer } from "@/types/domain";
+import type { DoerGateState, DoerProject, EarningsSummary, PoolOffer, PortfolioItem } from "@/types/domain";
 import { DEMO_USER_ID } from "./demo-auth";
 import { SKILL_AREAS, skillId } from "@/features/skills/catalog";
 
@@ -410,8 +409,8 @@ interface DemoState {
   lessons: DemoLesson[];
   kyc: KycStatus;
   rating: { average: number | null; count: number; level: string };
-  application: DoerApplicationRow | null;
-  referrals: { code: string; invited: ReferralInvitee[] };
+  portfolio: PortfolioItem[];
+  referrals: { code: string; bonusInrMinor: number; invited: ReferralInvitee[] };
   /** Supervisors reaching out about new work, before anything is accepted. */
   invites: DemoInvite[];
   notifications: NotificationRow[];
@@ -636,18 +635,23 @@ export const demo: DemoState = {
   // Not verified, so the verification steps and the welcome checklist can be walked through.
   kyc: "pending",
 
-  // L2 needs an average of 4.7 across at least 15 ratings, so these agree.
+  // L2 at 10 & 4.0, L3 at 30 & 4.0
   rating: { average: 4.8, count: 18, level: "L2" },
 
-  application: {
-    id: "application-shubham",
-    bio: "Six years writing long-form content and marketing copy, mostly for software and fintech companies. Strongest in blog series, case studies and SEO content.",
-    status: "approved",
-    created_at: daysAgo(118),
-  },
+  portfolio: [
+    {
+      id: "port-1",
+      title: "SaaS cloud cost optimization whitepaper",
+      category: "Writing & Content",
+      url: "https://dolancer.vercel.app/how-it-works",
+      description: "Technical long-form guide for engineering leads.",
+      createdAt: daysAgo(45),
+    },
+  ],
 
   referrals: {
     code: "SHUBHAM2026",
+    bonusInrMinor: 50000,
     invited: [
       { id: "invitee-1", name: "Priya Sharma", createdAt: daysAgo(40), stage: "earned" },
       { id: "invitee-2", name: "Rahul Verma", createdAt: daysAgo(12), stage: "verified" },
@@ -803,8 +807,7 @@ export const demo: DemoState = {
       {
         id: "attachment-style-guide",
         messageId: "message-blog-1",
-        bucket: "chat-attachments",
-        objectPath: "demo/style-guide.pdf",
+        projectId: BLOG_SERIES_ID,
         filename: "cloud-series-style-guide.pdf",
         mimeType: "application/pdf",
         sizeBytes: 184_320,
@@ -979,7 +982,9 @@ export function demoClaim(projectId: string): boolean {
       status: "paid",
       brief: offer.brief,
       payoutPaise: offer.payoutPaise,
-      workingDocUrl: null,
+      // The supervisor sets up the company workspace when a task is accepted, so the
+      // demo task can be started straight away.
+      workingDocUrl: `https://docs.google.com/document/d/demo-${offer.id}`,
       progressPct: 0,
       createdAt: offer.createdAt,
       updatedAt: claimedAt,
@@ -989,7 +994,7 @@ export function demoClaim(projectId: string): boolean {
   demo.messages[demoThreadId(projectId)] = [
     supervisorSays(
       demoId("message"),
-      "Thanks for picking this up. Everything you need should be in the brief, and I am here if anything is unclear. Add your working link when you start so I can follow along.",
+      "Thanks for picking this up. Everything you need is in the brief, and the working doc is ready. Shout if anything is unclear.",
       claimedAt,
     ),
   ];
@@ -1013,19 +1018,18 @@ export function demoGradeLesson(
 export function demoGateState(): DoerGateState {
   const kycDone = demo.kyc === "approved";
   const skillsDone = demo.skills.some((skill) => skill.selected);
-  // Only the required modules count; skill courses are optional extras.
+  // Only the required modules count for readiness score; never blocks offers (PRD FR-DO-007).
   const trainingDone = demo.lessons.filter((lesson) => !lesson.category).every((lesson) => lesson.completed);
-  const steps = [true, kycDone, skillsDone, trainingDone];
+  const steps = [kycDone, skillsDone, trainingDone];
 
   return {
     isDoer: true,
-    applicationSubmitted: demo.application !== null,
-    applicationStatus: demo.application?.status ?? "none",
     kycDone,
     skillsDone,
     trainingDone,
     stepsDone: steps.filter(Boolean).length,
     totalSteps: steps.length,
-    unlocked: kycDone && skillsDone && trainingDone,
+    unlocked: kycDone && skillsDone,
+    readinessScore: Math.round((steps.filter(Boolean).length / steps.length) * 100),
   };
 }

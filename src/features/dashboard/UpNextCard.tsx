@@ -137,8 +137,9 @@ const STEPS = ["Accepted", "Working", "With supervisor", "Approved", "Paid"] as 
 
 /** Where a task stands in its life, as an index into STEPS. */
 function stepFor(status: DoerProject["status"]): number {
-  if (status === "claimed" || status === "quoted") return 0;
-  if (status === "paid" || status === "in_progress") return 1;
+  // "paid" is ready to start but not started, so it is still at Accepted.
+  if (status === "claimed" || status === "quoted" || status === "paid") return 0;
+  if (status === "in_progress") return 1;
   if (status === "in_review" || status === "delivered") return 2;
   if (status === "approved") return 3;
   return 0;
@@ -187,12 +188,15 @@ export function UpNextCard({
   loading,
   unlocked,
   withSupervisor = 0,
+  reopened = null,
 }: {
   project: DoerProject | null;
   loading: boolean;
   unlocked: boolean;
   /** Tasks already submitted and waiting on the supervisor. */
   withSupervisor?: number;
+  /** A setup step that came back, shown instead of a generic "get verified". */
+  reopened?: { title: string; href: string } | null;
 }) {
   if (loading) {
     return (
@@ -225,12 +229,14 @@ export function UpNextCard({
             ? `${withSupervisor === 1 ? "Your task is" : `${withSupervisor} tasks are`} with your supervisor. You will hear back here.`
             : unlocked
               ? "Accept an offer and it shows here with its deadline."
-              : "Finish verification and your first offers can arrive."}
+              : reopened
+                ? `${reopened.title} and new offers can reach you again.`
+                : "Finish your setup and your first offers can arrive."}
           </p>
         </div>
         <Button asChild className="self-center">
-          <Link to={withSupervisor > 0 ? "/work" : unlocked ? "/pool" : "/verification"}>
-            {withSupervisor > 0 ? "See your work" : unlocked ? "See offers" : "Get verified"}
+          <Link to={withSupervisor > 0 ? "/work" : unlocked ? "/pool" : (reopened?.href ?? "/dashboard")}>
+            {withSupervisor > 0 ? "See your work" : unlocked ? "See offers" : reopened ? "Continue" : "Finish setup"}
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </Button>

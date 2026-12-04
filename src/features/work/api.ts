@@ -1,54 +1,88 @@
-import { supabase } from "@/lib/supabase";
-import { callBooleanRpc, type RpcResult } from "@/lib/rpc";
-import { selectColumns } from "@/lib/select";
+import { ApiError, api, type RpcResult } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
 import { bucketStatuses } from "@/lib/status";
-import { safeHttpsUrlSchema } from "@/lib/validations";
 import { demo, demoRespond, isDemo } from "@/lib/demo-data";
-import type { ProjectStatus, ProjectsDoerRow } from "@/types/database";
+import type { DoerProjectStatus, ProjectStatus } from "@/types/database";
 import type { DoerProject, WorkBucket } from "@/types/domain";
 
-export const PROJECT_COLUMNS = selectColumns(
-  "id",
-  "category",
-  "status",
-  "created_at",
-  "updated_at",
-  "working_doc_url",
-  "progress_pct",
-  "supervisor_id",
-  "qc_bounce_count",
-  "last_bounce_reason",
-  "doer_payout_paise",
-  "doer_brief",
-  "delivery_at",
-  "user_revision_reason",
-  "user_revision_count",
-);
+interface DoerProjectDto {
+  id: string;
+  category?: string;
+  discipline?: string;
+  doerStatus?: DoerProjectStatus;
+  status?: ProjectStatus;
+  createdAt: string;
+  updatedAt: string;
+  workingLink?: string | null;
+  workingDocUrl?: string | null;
+  progressPct?: number | null;
+  supervisorId?: string | null;
+  qcBounceCount?: number | null;
+  lastBounceReason?: string | null;
+  payoutInrMinor?: string | number | null;
+  doerPayoutPaise?: string | number | null;
+  payoutPaise?: string | number | null;
+  doerBrief?: string | null;
+  brief?: string | null;
+  deadlineAt?: string | null;
+  deliveryAt?: string | null;
+  userRevisionReason?: string | null;
+  revisionReason?: string | null;
+  userRevisionCount?: number | null;
+  revisionCount?: number | null;
+  partSubmittedAt?: string | null;
+}
 
-export function mapProject(row: ProjectsDoerRow): DoerProject {
+function mapDoerStatus(doerStatus?: DoerProjectStatus, fallback?: ProjectStatus): ProjectStatus {
+  if (!doerStatus) return fallback ?? "paid";
+  switch (doerStatus) {
+    case "not_started":
+      return "paid";
+    case "in_progress":
+    case "changes_requested":
+      return "in_progress";
+    case "submitted":
+      return "in_review";
+    case "awaiting_client":
+      return "delivered";
+    case "approved":
+      return "approved";
+    case "cancelled":
+    case "removed":
+      return "cancelled";
+    default:
+      return fallback ?? "paid";
+  }
+}
+
+export function mapProject(row: DoerProjectDto): DoerProject {
+  const status = mapDoerStatus(row.doerStatus, row.status);
+  const revisionCount = row.userRevisionCount ?? row.revisionCount ?? 0;
+  const qcBounceCount = row.qcBounceCount ?? (row.doerStatus === "changes_requested" && revisionCount === 0 ? 1 : 0);
+
   return {
     id: row.id,
-    category: row.category,
-    status: row.status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    workingDocUrl: row.working_doc_url,
-    progressPct: row.progress_pct ?? 0,
-    supervisorId: row.supervisor_id,
-    qcBounceCount: row.qc_bounce_count ?? 0,
-    lastBounceReason: row.last_bounce_reason,
-    payoutPaise: toPaise(row.doer_payout_paise),
-    brief: row.doer_brief,
-    deliveryAt: row.delivery_at,
-    revisionReason: row.user_revision_reason,
-    revisionCount: row.user_revision_count ?? 0,
+    category: row.category ?? row.discipline ?? "General",
+    status,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
+    progressPct: row.progressPct ?? 0,
+    supervisorId: row.supervisorId ?? null,
+    qcBounceCount,
+    lastBounceReason: row.lastBounceReason ?? null,
+    payoutPaise: toPaise(row.payoutInrMinor ?? row.doerPayoutPaise ?? row.payoutPaise),
+    brief: row.doerBrief ?? row.brief ?? null,
+    deliveryAt: row.deadlineAt ?? row.deliveryAt ?? null,
+    revisionReason: row.userRevisionReason ?? row.revisionReason ?? null,
+    revisionCount,
+    partSubmittedAt: row.partSubmittedAt ?? null,
   };
 }
 
 export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> {
+  const statuses = bucketStatuses(bucket);
   if (isDemo()) {
-    const statuses = bucketStatuses(bucket);
     return demoRespond(() =>
       demo.projects
         .filter((project) => statuses.includes(project.status))
@@ -56,14 +90,12 @@ export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> 
     );
   }
 
-  const { data, error } = await supabase
-    .from("projects_doer")
-    .select(PROJECT_COLUMNS)
-    .in("status", [...bucketStatuses(bucket)])
-    .order("created_at", { ascending: false })
-    .limit(100);
-  if (error) throw new Error(error.message);
-  return ((data as unknown as ProjectsDoerRow[] | null) ?? []).map(mapProject);
+  const res = await api.get<{ items?: DoerProjectDto[] } | DoerProjectDto[]>(`/doer/projects?bucket=${bucket}`);
+  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  return rows
+    .map(mapProject)
+    .filter((project) => statuses.includes(project.status))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function fetchProject(projectId: string): Promise<DoerProject | null> {
@@ -71,35 +103,21 @@ export async function fetchProject(projectId: string): Promise<DoerProject | nul
     return demoRespond(() => demo.projects.find((project) => project.id === projectId) ?? null);
   }
 
-  const { data, error } = await supabase
-    .from("projects_doer")
-    .select(PROJECT_COLUMNS)
-    .eq("id", projectId)
-    .limit(1);
-  if (error) throw new Error(error.message);
-  const row = (data as unknown as ProjectsDoerRow[] | null)?.[0];
-  return row ? mapProject(row) : null;
+  try {
+    const row = await api.get<DoerProjectDto>(`/doer/projects/${encodeURIComponent(projectId)}`);
+    return row ? mapProject(row) : null;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return null;
+    throw cause;
+  }
 }
-
-/*
- * Lifecycle transitions.
- *
- * Every one of these is an UPDATE guarded on status and ownership, returning
- * row_count > 0. A false result means the row moved on without us, which is why
- * each carries its own message rather than a generic failure.
- */
 
 const REJECTED = {
   start: "This project is not ready to start. It may have already moved on.",
   submit: "This could not be submitted. It may already be with your supervisor.",
-  workingDoc: "The link could not be saved. This project may no longer be active.",
   progress: "Progress could not be updated. This project may no longer be active.",
 } as const;
 
-/**
- * The demo stand-in for those guarded UPDATEs: change the project only from a
- * status the real RPC accepts, and report the same rejection otherwise.
- */
 function demoTransition(
   projectId: string,
   from: readonly ProjectStatus[],
@@ -117,6 +135,25 @@ function demoTransition(
   });
 }
 
+async function callProjectAction(
+  fn: () => Promise<unknown>,
+  rejectedMessage: string,
+): Promise<RpcResult<true>> {
+  try {
+    await fn();
+    return { ok: true, data: true };
+  } catch (cause) {
+    if (cause instanceof ApiError && (cause.status === 409 || cause.status === 422 || cause.status === 404)) {
+      return { ok: false, kind: "rejected", message: cause.message || rejectedMessage };
+    }
+    return {
+      ok: false,
+      kind: "error",
+      message: cause instanceof Error ? cause.message : rejectedMessage,
+    };
+  }
+}
+
 export async function startWork(projectId: string): Promise<RpcResult<true>> {
   if (isDemo()) {
     return demoTransition(
@@ -128,7 +165,10 @@ export async function startWork(projectId: string): Promise<RpcResult<true>> {
       REJECTED.start,
     );
   }
-  return callBooleanRpc("start_work", { p_id: projectId }, REJECTED.start);
+  return callProjectAction(
+    () => api.post(`/doer/projects/${encodeURIComponent(projectId)}/start`, {}),
+    REJECTED.start,
+  );
 }
 
 export async function submitForReview(projectId: string): Promise<RpcResult<true>> {
@@ -142,52 +182,18 @@ export async function submitForReview(projectId: string): Promise<RpcResult<true
       REJECTED.submit,
     );
   }
-  return callBooleanRpc("submit_for_review", { p_id: projectId }, REJECTED.submit);
-}
-
-/**
- * The doer sets their own working link. Blank clears it.
- * The database validates that it is https and under 2048 characters.
- */
-export async function setWorkingDoc(
-  projectId: string,
-  url: string,
-): Promise<RpcResult<true>> {
-  const trimmed = url.trim();
-  if (trimmed) {
-    const parseResult = safeHttpsUrlSchema.safeParse(trimmed);
-    if (!parseResult.success) {
-      return {
-        ok: false,
-        kind: "error",
-        message: parseResult.error.errors[0]?.message || "Invalid URL",
-      };
-    }
-  }
-
-  if (isDemo()) {
-    return demoTransition(
-      projectId,
-      ["paid", "in_progress", "in_review"],
-      (project) => {
-        project.workingDocUrl = trimmed || null;
-      },
-      REJECTED.workingDoc,
-    );
-  }
-  return callBooleanRpc(
-    "set_working_doc",
-    { p_id: projectId, p_url: trimmed },
-    REJECTED.workingDoc,
+  return callProjectAction(
+    () => api.post(`/doer/projects/${encodeURIComponent(projectId)}/submit`, {}),
+    REJECTED.submit,
   );
 }
 
-/** Note the name: set_project_progress, not set_progress. */
+/** Update work progress note/percentage (`PUT /api/v1/doer/projects/:id/stage-note`). */
 export async function setProgress(
   projectId: string,
   pct: number,
 ): Promise<RpcResult<true>> {
-  const clamped = Math.max(0, Math.min(100, Math.round(pct)));
+  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
   if (isDemo()) {
     return demoTransition(
       projectId,
@@ -198,9 +204,8 @@ export async function setProgress(
       REJECTED.progress,
     );
   }
-  return callBooleanRpc(
-    "set_project_progress",
-    { p_id: projectId, p_pct: clamped },
+  return callProjectAction(
+    () => api.put(`/doer/projects/${encodeURIComponent(projectId)}/stage-note`, { progressPct: clamped }),
     REJECTED.progress,
   );
 }

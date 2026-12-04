@@ -6,23 +6,32 @@ export type WorkBucket = "active" | "closed";
 export type StatusTone = "assigned" | "progress" | "review" | "changes" | "approved";
 
 export interface DoerGateState {
-  /** Role has been flipped to doer by an approved application. */
+  /** Role has been granted doer access on the platform. */
   isDoer: boolean;
-  applicationSubmitted: boolean;
-  applicationStatus: "none" | "pending" | "approved" | "rejected";
   kycDone: boolean;
   skillsDone: boolean;
+  /** Readiness indicator (non-blocking per PRD FR-DO-007). */
   trainingDone: boolean;
   stepsDone: number;
   totalSteps: number;
-  /** Every gate is satisfied, so this doer can accept assigned offers and earn. */
+  /** Identity + skills satisfied, so this doer can accept offers and earn. */
   unlocked: boolean;
+  /** Optional readiness fields from /doer/readiness. */
+  readinessScore?: number;
+}
+
+export interface EarningsBalances {
+  availableInrMinor: number;
+  pendingInrMinor: number;
+  lifetimePaidInrMinor: number;
 }
 
 export interface EarningsSummary {
   grossPaise: number;
   taxWithheldPaise: number;
   netPaise: number;
+  balances?: EarningsBalances;
+  fy?: string;
 }
 
 export interface PoolOffer {
@@ -33,6 +42,14 @@ export interface PoolOffer {
   deliveryAt: string | null;
   createdAt: string;
   brief: string | null;
+  /** Set for a direct offer from a supervisor; absent for an open-pool project. */
+  offerId?: string | null;
+  /** When a direct offer runs out (2 hours by default). */
+  offerExpiresAt?: string | null;
+  /** The supervisor's note on which part of the work this offer covers. */
+  scopeNote?: string | null;
+  source?: "offer" | "open_pool";
+  termsVersion?: string | null;
 }
 
 export interface DoerProject {
@@ -51,4 +68,15 @@ export interface DoerProject {
   deliveryAt: string | null;
   revisionReason: string | null;
   revisionCount: number;
+  /** When this doer submitted their part (multi-part projects wait for every part). */
+  partSubmittedAt?: string | null;
+}
+
+export interface PortfolioItem {
+  id: string;
+  title: string;
+  category: string;
+  url: string | null;
+  description?: string | null;
+  createdAt: string;
 }

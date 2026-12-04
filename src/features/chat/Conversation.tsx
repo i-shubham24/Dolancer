@@ -12,8 +12,8 @@ import { MAX_MESSAGE_LENGTH } from "@/lib/constants";
 import { useAuth } from "@/providers/AuthProvider";
 import { useThreadStream } from "@/lib/realtime";
 import { useChatReadStore } from "@/stores/useChatReadStore";
-import { fetchMessages, sendMessage, fetchAttachments, signedUrlFor } from "./api";
-import { cleanText } from "@/lib/input-safety";
+import { fetchMessages, sendMessage, fetchAttachments, fetchAttachmentBlobUrl } from "./api";
+import { cleanText, checkDisallowedContactInfo } from "@/lib/input-safety";
 
 /**
  * One conversation: a header, the messages, and the composer. The task page and the
@@ -95,6 +95,9 @@ export function Conversation({
   useThreadStream(threadId, onIncoming);
 
   const items = messages.data ?? [];
+  // The newest message, not the count: the list is capped, so on a long thread a new
+  // message leaves the count unchanged.
+  const lastId = items[items.length - 1]?.id ?? null;
 
   useEffect(() => {
     // Scroll the message list itself, never the page around it.
@@ -104,13 +107,20 @@ export function Conversation({
     };
     scrollToBottom();
     const frame = requestAnimationFrame(scrollToBottom);
-    if (items.length > 0) markRead(threadId);
+    if (lastId) markRead(threadId);
     return () => cancelAnimationFrame(frame);
-  }, [items.length, threadId, markRead]);
+  }, [lastId, threadId, markRead]);
 
   const send = useMutation({
     mutationFn: (body: string) => sendMessage(threadId, body),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      if (result.state === "held") {
+        toast.warning(
+          result.heldReason === "identity_reveal"
+            ? "Not sent yet: it may share personal details about you. Your supervisor will check it."
+            : "Not sent yet: it may share contact details. Your supervisor will check it.",
+        );
+      }
       setDraft("");
       try {
         localStorage.removeItem(`dolancer.chat.draft.${threadId}`);
@@ -122,17 +132,19 @@ export function Conversation({
     onError: (error: Error) => toast.error(toUserError(error, "Could not send the message. Try again.")),
   });
 
-  async function openAttachment(bucket: string, objectPath: string) {
+  async function openAttachment(attachmentId: string) {
     try {
-      const url = await signedUrlFor(bucket, objectPath);
+      const url = await fetchAttachmentBlobUrl(threadId, attachmentId);
       window.open(url, "_blank", "noopener,noreferrer");
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
     } catch (error) {
       toast.error(toUserError(error, "Could not open that file."));
     }
   }
 
   const overLimit = draft.length > MAX_MESSAGE_LENGTH;
-  const canSend = draft.trim().length > 0 && !overLimit && !send.isPending;
+  const contactWarning = checkDisallowedContactInfo(draft.trim());
+  const canSend = draft.trim().length > 0 && !overLimit && !contactWarning && !send.isPending;
 
   let lastDay = "";
 
@@ -164,6 +176,9 @@ export function Conversation({
         ) : (
           items.map((message) => {
             const mine = message.authorId === user?.id;
+            const held = mine && message.state === "held";
+            const removed = mine && message.state === "removed";
+            const why = message.heldReason === "identity_reveal" ? "personal details about you" : "contact details";
             const files = (attachments.data ?? []).filter((file) => file.messageId === message.id);
             const day = formatDayRelative(new Date(message.createdAt));
             const showDay = day !== lastDay;
@@ -174,10 +189,15 @@ export function Conversation({
                   <p className="my-3 text-center text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink-3">{day}</p>
                 ) : null}
                 <div className={cn("flex flex-col gap-2", mine ? "items-end" : "items-start")}>
+                  {!mine && message.senderLabel ? (
+                    <span className="px-1 text-[10.5px] font-bold text-ink-3">{message.senderLabel}</span>
+                  ) : null}
                   <div
                     className={cn(
                       "max-w-[85%] rounded-2xl px-3.5 py-2.5 @xl:max-w-[70%]",
                       mine ? "rounded-br-md bg-primary text-inverse" : "rounded-bl-md bg-white text-ink ring-1 ring-ink/[0.05]",
+                      (held || removed) && "opacity-60",
+                      removed && "line-through",
                     )}
                   >
                     <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">{message.body}</p>
@@ -185,7 +205,7 @@ export function Conversation({
                       <button
                         key={file.id}
                         type="button"
-                        onClick={() => void openAttachment(file.bucket, file.objectPath)}
+                        onClick={() => void openAttachment(file.id)}
                         className={cn(
                           "mt-2 flex w-full items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-xs font-bold",
                           mine ? "bg-white/15 hover:bg-white/25" : "bg-panel hover:bg-hover",
@@ -199,6 +219,15 @@ export function Conversation({
                       {formatTime(new Date(message.createdAt))}
                     </p>
                   </div>
+                  {held ? (
+                    <p className="max-w-[85%] px-1 text-right text-[11px] font-semibold text-warning-ink">
+                      Not sent yet. It may share {why}, so your supervisor is checking it.
+                    </p>
+                  ) : removed ? (
+                    <p className="max-w-[85%] px-1 text-right text-[11px] font-semibold text-danger-ink">
+                      Not sent. Your supervisor removed it because it shared {why}.
+                    </p>
+                  ) : null}
                   {message.offerId && renderOffer ? renderOffer(message.offerId) : null}
                 </div>
               </div>
@@ -240,6 +269,10 @@ export function Conversation({
         {overLimit ? (
           <p className="mt-1.5 px-1 text-[11px] font-bold text-danger-ink">
             {draft.length - MAX_MESSAGE_LENGTH} characters over the limit
+          </p>
+        ) : contactWarning ? (
+          <p className="mt-1.5 px-1 text-[11px] font-bold text-danger-ink">
+            {contactWarning}
           </p>
         ) : null}
       </div>

@@ -52,7 +52,8 @@ export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean 
         disabled={isSaving}
         aria-label={`Available for new work: ${on ? "on" : "off"}. ${copy.detail}`}
         className={cn(
-          "relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
+          // The invisible ring around it gives a finger a 44px target without moving anything.
+          "relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors before:absolute before:-inset-[11px] before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary",
           on ? "bg-success-dot" : "bg-muted",
         )}
       >

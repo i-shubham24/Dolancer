@@ -2,27 +2,20 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Send, Mail, Check } from "lucide-react";
+import { Send, Check } from "lucide-react";
+import { api } from "@/lib/api-client";
+import { isDemo, demoRespond } from "@/lib/demo-data";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/providers/AuthProvider";
 import { toUserError } from "@/lib/user-error";
 import { openTicket, TICKET_CATEGORIES } from "@/features/tickets/api";
-import { CONTACT } from "./content";
 import { cleanName, cleanText } from "@/lib/input-safety";
 
 /**
- * One form, two honest destinations.
- *
- * Signed in, it opens a real support ticket: attached to the account, visible in
- * the app, and answerable in a thread. Signed out, there is no public endpoint to
- * post to, so rather than a form that pretends to submit and quietly drops the
- * message, it composes the mail and hands it to the visitor's own mail client. They
- * can see it was really sent, and they keep a copy.
- *
- * The alternative, a form that POSTs nowhere and shows a thank-you, is the single
- * most common lie on a contact page. Not here.
+ * Signed-in doers open an account-linked support ticket via `/api/v1/tickets`.
+ * Signed-out visitors submit to `POST /api/v1/public/contact`.
  */
 export function ContactForm() {
   const { session, user } = useAuth();
@@ -33,8 +26,8 @@ export function ContactForm() {
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0].id);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
-  const [handedOff, setHandedOff] = useState(false);
-  // Honeypot, same contract as the ticket form: bots get a fake success.
+  const [sentPublic, setSentPublic] = useState(false);
+  // Honeypot: bots get a fake success with no network call.
   const [website, setWebsite] = useState("");
 
   const ticket = useMutation({
@@ -46,17 +39,45 @@ export function ContactForm() {
     onError: (error: Error) => toast.error(toUserError(error, "Could not open the ticket. Try again.")),
   });
 
+  const publicContact = useMutation({
+    mutationFn: async () => {
+      if (isDemo()) {
+        await demoRespond(() => null);
+        return;
+      }
+      await api.post(
+        "/public/contact",
+        {
+          name: name.trim(),
+          email: email.trim(),
+          category,
+          subject: subject.trim(),
+          message: message.trim(),
+        },
+        { skipAuth: true, skipRefresh: true },
+      );
+    },
+    onSuccess: () => {
+      setSentPublic(true);
+      setSubject("");
+      setMessage("");
+      toast.success("Message received. Our team will reply by email.");
+    },
+    onError: (error: Error) => toast.error(toUserError(error, "Could not send your message. Try again.")),
+  });
+
   const ready = session
     ? subject.trim().length > 3 && message.trim().length > 10
     : name.trim().length > 1 && email.trim().length > 4 && subject.trim().length > 3 && message.trim().length > 10;
+
+  const pending = ticket.isPending || publicContact.isPending;
 
   function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
     if (!ready) return;
 
     if (website.trim()) {
-      // Bot trap tripped. Mirror a real success with no network call.
-      toast.success("Ticket opened. You can follow it in support.");
+      toast.success("Message sent.");
       setSubject("");
       setMessage("");
       setWebsite("");
@@ -65,14 +86,9 @@ export function ContactForm() {
 
     if (session) {
       ticket.mutate();
-      return;
+    } else {
+      publicContact.mutate();
     }
-
-    const body = `${message.trim()}\n\nFrom: ${name.trim()} <${email.trim()}>`;
-    window.location.href = `mailto:${CONTACT.email}?subject=${encodeURIComponent(
-      subject.trim(),
-    )}&body=${encodeURIComponent(body)}`;
-    setHandedOff(true);
   }
 
   return (
@@ -84,7 +100,7 @@ export function ContactForm() {
       <p className="mt-2 text-sm leading-relaxed text-ink-2">
         {session
           ? "This opens a support ticket on your account, so whoever picks it up already has your details and you can follow the whole thread."
-          : "This opens your mail app with the message ready to send, so you keep a copy and can see it actually went."}
+          : "Send a note directly to our support team and we will reply to your email."}
       </p>
 
       <div className="mt-6 space-y-4">
@@ -169,30 +185,25 @@ export function ContactForm() {
         </div>
       </div>
 
-      {handedOff ? (
+      {sentPublic ? (
         <div
           role="status"
           className="mt-5 flex items-start gap-2.5 rounded-xl border border-success-ink/20 bg-success-bg px-4 py-3"
         >
           <Check className="mt-0.5 h-4 w-4 shrink-0 text-success-ink" aria-hidden="true" />
           <p className="text-xs font-semibold leading-snug text-success-ink">
-            Your mail app should have opened with the message ready. If nothing happened,
-            email {CONTACT.email} directly.
+            Thanks, your message has been sent to Dolancer support. We reply within 24 hours.
           </p>
         </div>
       ) : null}
 
-      <Button type="submit" size="lg" className="mt-6 w-full" disabled={!ready || ticket.isPending}>
-        {session ? (
-          <Send className="h-4 w-4" aria-hidden="true" />
-        ) : (
-          <Mail className="h-4 w-4" aria-hidden="true" />
-        )}
-        {ticket.isPending
-          ? "Opening ticket..."
+      <Button type="submit" size="lg" className="mt-6 w-full" disabled={!ready || pending}>
+        <Send className="h-4 w-4" aria-hidden="true" />
+        {pending
+          ? "Sending..."
           : session
             ? "Open a support ticket"
-            : "Compose the message"}
+            : "Send message"}
       </Button>
 
       {!ready ? (

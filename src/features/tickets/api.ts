@@ -1,5 +1,4 @@
-import { supabase } from "@/lib/supabase";
-import { selectColumns } from "@/lib/select";
+import { ApiError, api } from "@/lib/api-client";
 import { DEMO_USER_ID, demo, demoId, demoRespond, isDemo } from "@/lib/demo-data";
 import type { TicketStatus } from "@/types/database";
 
@@ -25,11 +24,13 @@ export interface TicketMessage {
   createdAt: string;
 }
 
-async function currentUserId(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  const id = data.user?.id;
-  if (!id) throw new Error("Not signed in");
-  return id;
+interface TicketDto {
+  id: string;
+  subject: string;
+  category: string;
+  status: TicketStatus;
+  createdAt: string;
+  messages?: TicketMessage[];
 }
 
 export async function fetchTickets(): Promise<Ticket[]> {
@@ -39,21 +40,14 @@ export async function fetchTickets(): Promise<Ticket[]> {
     );
   }
 
-  const { data, error } = await supabase
-    .from("tickets")
-    .select(selectColumns("id", "subject", "category", "status", "created_at"))
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(error.message);
-
-  return (
-    (data as unknown as { id: string; subject: string; category: string; status: TicketStatus; created_at: string }[] | null) ?? []
-  ).map((row) => ({
+  const res = await api.get<{ items?: TicketDto[] } | TicketDto[]>("/tickets");
+  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  return rows.map((row) => ({
     id: row.id,
     subject: row.subject,
     category: row.category,
     status: row.status,
-    createdAt: row.created_at,
+    createdAt: row.createdAt,
   }));
 }
 
@@ -62,44 +56,28 @@ export async function fetchTicket(ticketId: string): Promise<Ticket | null> {
     return demoRespond(() => demo.tickets.find((ticket) => ticket.id === ticketId) ?? null);
   }
 
-  const { data, error } = await supabase
-    .from("tickets")
-    .select(selectColumns("id", "subject", "category", "status", "created_at"))
-    .eq("id", ticketId)
-    .limit(1);
-  if (error) throw new Error(error.message);
-
-  const row = (data as unknown as { id: string; subject: string; category: string; status: TicketStatus; created_at: string }[] | null)?.[0];
-  return row
-    ? {
-        id: row.id,
-        subject: row.subject,
-        category: row.category,
-        status: row.status,
-        createdAt: row.created_at,
-      }
-    : null;
+  try {
+    const row = await api.get<TicketDto>(`/tickets/${encodeURIComponent(ticketId)}`);
+    return row
+      ? {
+          id: row.id,
+          subject: row.subject,
+          category: row.category,
+          status: row.status,
+          createdAt: row.createdAt,
+        }
+      : null;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return null;
+    throw cause;
+  }
 }
 
 export async function fetchTicketMessages(ticketId: string): Promise<TicketMessage[]> {
   if (isDemo()) return demoRespond(() => demo.ticketMessages[ticketId] ?? []);
 
-  const { data, error } = await supabase
-    .from("ticket_messages")
-    .select(selectColumns("id", "author_id", "body", "created_at"))
-    .eq("ticket_id", ticketId)
-    .order("created_at", { ascending: true })
-    .limit(200);
-  if (error) throw new Error(error.message);
-
-  return (
-    (data as unknown as { id: string; author_id: string | null; body: string; created_at: string }[] | null) ?? []
-  ).map((row) => ({
-    id: row.id,
-    authorId: row.author_id,
-    body: row.body,
-    createdAt: row.created_at,
-  }));
+  const row = await api.get<TicketDto>(`/tickets/${encodeURIComponent(ticketId)}`);
+  return row?.messages ?? [];
 }
 
 export async function openTicket(input: {
@@ -125,29 +103,13 @@ export async function openTicket(input: {
     });
   }
 
-  const openerId = await currentUserId();
-
-  const { data, error } = await supabase
-    .from("tickets")
-    .insert({
-      opener_id: openerId,
-      subject: input.subject.trim(),
-      category: input.category,
-      status: "open",
-    })
-    .select(selectColumns("id"))
-    .limit(1);
-  if (error) throw new Error(error.message);
-
-  const ticketId = (data as unknown as { id: string }[] | null)?.[0]?.id;
-  if (!ticketId) throw new Error("The ticket was not created.");
-
-  const message = await supabase
-    .from("ticket_messages")
-    .insert({ ticket_id: ticketId, author_id: openerId, body: input.body.trim() });
-  if (message.error) throw new Error(message.error.message);
-
-  return ticketId;
+  const res = await api.post<{ id: string }>("/tickets", {
+    subject: input.subject.trim(),
+    category: input.category,
+    body: input.body.trim(),
+  });
+  if (!res?.id) throw new Error("The ticket was not created.");
+  return res.id;
 }
 
 export async function replyToTicket(ticketId: string, body: string): Promise<void> {
@@ -162,9 +124,7 @@ export async function replyToTicket(ticketId: string, body: string): Promise<voi
     });
   }
 
-  const authorId = await currentUserId();
-  const { error } = await supabase
-    .from("ticket_messages")
-    .insert({ ticket_id: ticketId, author_id: authorId, body: body.trim() });
-  if (error) throw new Error(error.message);
+  await api.post(`/tickets/${encodeURIComponent(ticketId)}/messages`, {
+    body: body.trim(),
+  });
 }

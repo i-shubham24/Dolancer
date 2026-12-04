@@ -37,7 +37,7 @@ export function WorkingLinkCard({ workingDocUrl }: { workingDocUrl: string | nul
             Company workspace
           </h2>
           <p className="truncate text-xs font-semibold text-ink-muted">
-            {hasLink ? host || "Ready" : "Your supervisor is setting it up"}
+            {hasLink ? host || "Ready" : "Your supervisor is setting up the company workspace"}
           </p>
         </div>
         <span
@@ -64,7 +64,9 @@ export function WorkingLinkCard({ workingDocUrl }: { workingDocUrl: string | nul
         <p className="break-all rounded-xl bg-panel px-3 py-2 text-xs font-semibold text-ink-2">{workingDocUrl}</p>
       ) : null}
       <p className="text-[11.5px] font-medium text-ink-muted">
-        {hasLink ? "Company owned. Do not sign in with personal accounts." : "You can start work once the link appears here."}
+        {hasLink
+          ? "Company owned. Do not sign in with personal accounts."
+          : "Your supervisor is setting up the company workspace. You can start work once the link appears here."}
       </p>
     </motion.section>
   );

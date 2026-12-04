@@ -18,6 +18,7 @@ import { formatDate } from "@/lib/datetime";
 import { fetchTickets, openTicket, TICKET_CATEGORIES } from "./api";
 import { STATUS_TONE, topicOf } from "./topics";
 import { cleanText } from "@/lib/input-safety";
+import { supportTicketSchema, TICKET_LIMITS } from "@/lib/validations";
 
 export function TicketsPage() {
   const reduceMotion = useReducedMotion();
@@ -53,7 +54,8 @@ export function TicketsPage() {
   });
 
   const items = tickets.data ?? [];
-  const ready = subject.trim().length > 3 && body.trim().length > 10 && (!turnstileConfigured() || captchaToken !== null);
+  const valid = supportTicketSchema.safeParse({ subject, body });
+  const ready = valid.success && (!turnstileConfigured() || captchaToken !== null);
 
   function handleSend() {
     if (!ready || create.isPending) return;
@@ -63,7 +65,8 @@ export function TicketsPage() {
       reset();
       return;
     }
-    create.mutate({ subject, category, body });
+    if (!valid.success) return;
+    create.mutate({ subject: valid.data.subject, category, body: valid.data.body });
   }
 
   function startWith(topic: string) {
@@ -137,7 +140,7 @@ export function TicketsPage() {
 
               <div className="space-y-1.5">
                 <Label htmlFor="subject" className="text-xs text-ink-2">Subject</Label>
-                <Input id="subject" value={subject} maxLength={120} onChange={(event) => setSubject(cleanText(event.target.value, 120))} placeholder="A short summary" />
+                <Input id="subject" value={subject} maxLength={TICKET_LIMITS.subject} onChange={(event) => setSubject(cleanText(event.target.value, TICKET_LIMITS.subject))} placeholder="A short summary" />
               </div>
               <div className="space-y-1.5">
                 <Label htmlFor="body" className="text-xs text-ink-2">Details</Label>
@@ -145,8 +148,8 @@ export function TicketsPage() {
                   id="body"
                   rows={5}
                   value={body}
-                  maxLength={4000}
-                  onChange={(event) => setBody(cleanText(event.target.value, 4000))}
+                  maxLength={TICKET_LIMITS.body}
+                  onChange={(event) => setBody(cleanText(event.target.value, TICKET_LIMITS.body))}
                   placeholder="What happened, and what you expected instead."
                 />
               </div>

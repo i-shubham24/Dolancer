@@ -3,12 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertTriangle, Check, Copy, Gift, Share2, UserCheck, UserPlus, Wallet } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { api } from "@/lib/api-client";
 import { demo, demoRespond, isDemo, type ReferralInvitee } from "@/lib/demo-data";
-import { callRpc, unwrap } from "@/lib/rpc";
-import { selectColumns } from "@/lib/select";
 import { qk } from "@/lib/query-keys";
 import { formatDate } from "@/lib/datetime";
+import { formatPaise } from "@/lib/paise";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/brutal/Skeleton";
@@ -18,6 +17,7 @@ import { Panel, PanelHeader } from "@/components/app/ui";
 
 interface ReferralState {
   code: string;
+  bonusInrMinor: number;
   invited: ReferralInvitee[];
 }
 
@@ -34,46 +34,37 @@ function initials(name: string): string {
   return ((words[0]?.[0] ?? "") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
 }
 
+interface ReferralsDto {
+  code?: string;
+  inviteCode?: string;
+  bonusInrMinor?: number;
+  invited?: Array<{
+    id: string;
+    name?: string | null;
+    createdAt: string;
+    stage?: ReferralInvitee["stage"];
+  }>;
+}
+
 /**
- * ensure_invite_code is idempotent and returns the caller's existing code if they
- * already have one, so calling it on every visit is safe. A unique constraint on
- * inviter_id makes concurrent calls converge rather than mint duplicates.
+ * Fetch referral invite code, configured fixed bonus amount (PRD §10.9), and invited friends
+ * from `GET /api/v1/doer/referrals`.
  */
 async function fetchReferrals(): Promise<ReferralState> {
   if (isDemo()) return demoRespond(() => demo.referrals);
 
-  const code = unwrap(await callRpc<string>("ensure_invite_code"));
-
-  const { data, error } = await supabase
-    .from("referrals")
-    .select(selectColumns("invite_code", "invitee_id", "created_at"))
-    .order("created_at", { ascending: true })
-    .limit(50);
-  if (error) throw new Error(error.message);
-
-  const rows =
-    (data as unknown as { invite_code: string; invitee_id: string | null; created_at: string }[] | null) ??
-    [];
-
+  const res = await api.get<ReferralsDto>("/doer/referrals");
   return {
-    code: code ?? rows[0]?.invite_code ?? "",
-    invited: rows
-      .filter((row) => row.invitee_id !== null)
-      // The referrals table carries no name or progress yet, so live rows show as joined.
-      .map((row) => ({
-        id: row.invitee_id ?? row.created_at,
-        name: null,
-        createdAt: row.created_at,
-        stage: "joined" as const,
-      })),
+    code: res?.code ?? res?.inviteCode ?? "",
+    bonusInrMinor: typeof res?.bonusInrMinor === "number" ? res.bonusInrMinor : 50000,
+    invited: (res?.invited ?? []).map((row) => ({
+      id: row.id,
+      name: row.name ?? null,
+      createdAt: row.createdAt,
+      stage: row.stage ?? "joined",
+    })),
   };
 }
-
-const STEPS = [
-  { icon: Share2, title: "Share your link", tone: "bg-info-bg text-primary" },
-  { icon: UserPlus, title: "They join and finish a task", tone: "bg-violet-light text-violet" },
-  { icon: Wallet, title: "You get a 5% bonus", tone: "bg-success-bg text-success-ink" },
-];
 
 export function ReferPage() {
   const reduceMotion = useReducedMotion();
@@ -81,8 +72,15 @@ export function ReferPage() {
   const referrals = useQuery({ queryKey: qk.referrals(), queryFn: fetchReferrals });
 
   const code = referrals.data?.code ?? "";
+  const bonusAmount = formatPaise(referrals.data?.bonusInrMinor ?? 50000);
   const link = code ? `${window.location.origin}/sign-up?ref=${encodeURIComponent(code)}` : "";
   const invited = referrals.data?.invited ?? [];
+
+  const steps = [
+    { icon: Share2, title: "Share your link", tone: "bg-info-bg text-primary" },
+    { icon: UserPlus, title: "They join and finish a task", tone: "bg-violet-light text-violet" },
+    { icon: Wallet, title: `You get a fixed ${bonusAmount} bonus`, tone: "bg-success-bg text-success-ink" },
+  ];
 
   async function copy() {
     try {
@@ -97,7 +95,7 @@ export function ReferPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Refer and earn" sub="Invite people you trust. Earn when their first task is approved." />
+      <PageHeader title="Refer and earn" sub={`Invite people you trust. Earn a fixed ${bonusAmount} bonus when their first task is approved.`} />
 
       {referrals.isLoading ? (
         <Skeleton className="h-48 w-full rounded-[20px]" />
@@ -153,7 +151,7 @@ export function ReferPage() {
           <Panel aria-labelledby="how">
             <PanelHeader id="how" title="How it works" />
             <ol className="grid gap-3 sm:grid-cols-3">
-              {STEPS.map((step, index) => (
+              {steps.map((step, index) => (
                 <motion.li
                   key={step.title}
                   initial={reduceMotion ? false : { opacity: 0, y: 10 }}

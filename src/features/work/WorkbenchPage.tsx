@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { useQueryClient } from "@tanstack/react-query";
@@ -46,6 +46,14 @@ export function WorkbenchPage() {
   const project = useProject(id);
   const queryClient = useQueryClient();
   const [tab, setTab] = useState<"details" | "chat">("details");
+  // Wide screens show details and chat side by side; narrow ones use the tabs.
+  const [wide, setWide] = useState(() => window.matchMedia("(min-width: 1024px)").matches);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 1024px)");
+    const update = () => setWide(query.matches);
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
   const [briefOpen, setBriefOpen] = useState(false);
 
   // The project broadcast is content free: it carries only the id, so a change
@@ -105,7 +113,9 @@ export function WorkbenchPage() {
   const status = statusDisplay(data.status, data.workingDocUrl);
   const body = briefBody(data.brief);
   const paragraphs = body.split(/\n{2,}/).filter((part) => part.trim());
-  const changes = data.lastBounceReason || (data.revisionCount > 0 ? data.revisionReason : null);
+  const hasQcBounce = data.qcBounceCount > 0;
+  const hasUserRevision = data.revisionCount > 0;
+  const changes = data.lastBounceReason || data.revisionReason || (hasQcBounce ? "Your supervisor requested revisions on this work." : hasUserRevision ? "Revisions requested." : null);
 
   async function copyId() {
     try {
@@ -161,7 +171,9 @@ export function WorkbenchPage() {
             <motion.section variants={cardMotion} className={cn(CARD, "gap-2 bg-danger-bg ring-danger-dot/20")}>
               <h2 className="flex items-center gap-2 text-[15px] font-extrabold text-danger-ink">
                 <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Changes asked for{data.revisionCount > 1 ? ` (${data.revisionCount} times)` : ""}
+                {hasQcBounce
+                  ? `Supervisor feedback${data.qcBounceCount > 1 ? ` (${data.qcBounceCount} times)` : ""}`
+                  : `Changes asked for${data.revisionCount > 1 ? ` (${data.revisionCount} times)` : ""}`}
               </h2>
               <p className="whitespace-pre-wrap text-sm leading-relaxed text-danger-ink/90">{changes}</p>
               {data.qcBounceCount >= 2 ? (
@@ -248,7 +260,9 @@ export function WorkbenchPage() {
 
         {/* Fixed on the right without requiring scrolling */}
         <div className={cn("lg:sticky lg:top-3.5 lg:h-[calc(100dvh-3.5rem)]", tab === "details" && "hidden lg:block")}>
-          <ChatPanel projectId={data.id} category={data.category} fill className="h-[75dvh] lg:h-full" />
+          {/* Mounted only when it can be seen: a hidden chat would mark messages read
+              and scroll itself before anyone looked. */}
+          {wide || tab === "chat" ? <ChatPanel projectId={data.id} category={data.category} fill className="h-[75dvh] lg:h-full" /> : null}
         </div>
       </div>
 

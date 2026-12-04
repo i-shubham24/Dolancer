@@ -21,7 +21,6 @@ import {
   useActiveProjects,
   usePoolPreview,
   useEarningsSummary,
-  POOL_PREVIEW_LIMIT,
 } from "./queries";
 import { AttentionStrip } from "./AttentionStrip";
 import { MoneyStats, TaskStats } from "./StatCards";
@@ -60,15 +59,17 @@ function summary(active: DoerProject[], next: DoerProject | null, unlocked: bool
   if (review > 0) text += `, ${review === active.length ? (review === 1 ? "it is" : "all") : review} with your supervisor`;
   text += ".";
   if (next?.deliveryAt) {
-    const day = formatDayRelative(new Date(next.deliveryAt));
-    text += ` Next one is due ${day === "Today" || day === "Tomorrow" ? day.toLowerCase() : `on ${day}`}.`;
+    const due = new Date(next.deliveryAt);
+    const day = formatDayRelative(due);
+    if (due.getTime() < Date.now()) text += " Your next one is past its deadline.";
+    else text += ` Next one is due ${day === "Today" || day === "Tomorrow" ? day.toLowerCase() : `on ${day}`}.`;
   }
   return text;
 }
 
 /** One plain sentence on money, from released payouts only. */
 function moneySummary(netPaise: number | undefined, rows: LedgerRow[]): string {
-  if (rows.length === 0) return "No payouts yet. Your first one shows here after approval.";
+  if (rows.length === 0) return "Your first payout shows here after a task is approved.";
   const last = [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]!;
   const lastDay = formatDayShort(new Date(last.createdAt));
   return `${formatPaise(netPaise ?? 0)} has reached you after tax. Last payout on ${lastDay}.`;
@@ -125,7 +126,7 @@ export function DashboardPage() {
   const { stage, setup, loading } = useDoerStage();
   if (loading) return <div className="skeleton h-[420px] w-full rounded-[20px]" aria-busy="true" />;
   if (stage !== "working") return <SetupDashboard stage={stage} setup={setup} />;
-  return <WorkDashboard />;
+  return <WorkDashboard reopened={setup.steps.find((step) => step.state !== "done") ?? null} />;
 }
 
 /**
@@ -136,7 +137,11 @@ export function DashboardPage() {
  * is one the database can prove. There is no pending balance, because the doer
  * cannot read payout status, and the client never appears in any form.
  */
-function WorkDashboard() {
+/**
+ * `reopened` is a setup step that came back after the doer started working (a new
+ * required training module, say), so prompts point at it rather than at verification.
+ */
+function WorkDashboard({ reopened }: { reopened: { title: string; href: string } | null }) {
   const reduceMotion = useReducedMotion();
   const profile = useProfile();
   const gate = useGateState();
@@ -176,7 +181,9 @@ function WorkDashboard() {
 
   const dueThisWeek = useMemo(() => {
     const end = addDays(startOfWeek(new Date()), 7).getTime();
+    // Work still to hand in: anything already submitted has met its deadline.
     return active
+      .filter((project) => project.status !== "in_review" && project.status !== "delivered")
       .filter((project) => project.deliveryAt && new Date(project.deliveryAt).getTime() < end)
       .map((project) => new Date(project.deliveryAt!))
       .sort((a, b) => a.getTime() - b.getTime());
@@ -247,12 +254,8 @@ function WorkDashboard() {
               inReviewCount={inReview}
               activeLoading={projects.isLoading}
               dueThisWeek={dueThisWeek}
-              payInProgressPaise={active.reduce((sum, project) => sum + project.payoutPaise, 0)}
-              offersCount={pool.data?.length ?? 0}
-              offersAtLimit={(pool.data?.length ?? 0) >= POOL_PREVIEW_LIMIT}
-              offersLoading={pool.isLoading}
             />
-            <UpNextCard project={upNext} loading={projects.isLoading} unlocked={unlocked} withSupervisor={inReview} />
+            <UpNextCard project={upNext} loading={projects.isLoading} unlocked={unlocked} withSupervisor={inReview} reopened={reopened} />
             <WeekCard events={calendar.events} loading={calendar.isLoading} />
             <WorkList
               projects={active}

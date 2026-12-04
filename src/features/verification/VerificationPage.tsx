@@ -34,6 +34,7 @@ import { useProfile } from "@/features/dashboard/queries";
 import type { KycStatus } from "@/types/database";
 import { IFSC_PATTERN, PAN_PATTERN, fetchKycStatus, prepareIdentityFile, sameName, submitKyc } from "./api";
 import { NAME_PATTERN, cleanName } from "@/lib/input-safety";
+import { isDemo } from "@/lib/demo-auth";
 
 const STEPS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "profile", label: "Profile", icon: UserRound },
@@ -260,7 +261,8 @@ export function VerificationPage() {
     queryKey: qk.kyc(),
     queryFn: fetchKycStatus,
     // While it is being checked, look again every few seconds so approval shows at once.
-    refetchInterval: (query) => (query.state.data === "submitted" ? 3000 : false),
+    // A person reviews it, which takes a while; the demo approves in seconds.
+    refetchInterval: (query) => (query.state.data === "submitted" ? (isDemo() ? 3000 : 30_000) : false),
   });
 
   const [step, setStep] = useState(0);
@@ -440,7 +442,14 @@ export function VerificationPage() {
                   />
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field id="full-name" label="Full name, as on PAN" error={nameError}>
-                      <Input id="full-name" value={fullName} maxLength={100} onChange={(event) => setFullName(cleanName(event.target.value))} autoComplete="name" placeholder="Shubham Kumar" />
+                      <Input id="full-name" value={fullName} maxLength={100} onChange={(event) => {
+                          setFullName(cleanName(event.target.value));
+                          // The PAN tick confirms this exact name, so a new name needs a new tick.
+                          setPanNameOk(false);
+                        }}
+                        autoComplete="name"
+                        placeholder="Shubham Kumar"
+                      />
                     </Field>
                     <Field id="mobile" label="Mobile number" error={mobileError}>
                       <div className="flex items-stretch gap-2">

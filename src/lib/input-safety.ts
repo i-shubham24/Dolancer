@@ -3,9 +3,8 @@
  *
  * These checks run in the browser, so they keep honest mistakes and casual abuse
  * out and give instant feedback. They are not the last line: anyone can call the
- * API directly, so the database constraints, storage policies and server checks
- * stay the real controls. Values never reach SQL as text here: supabase-js sends
- * them as parameters, and no query is built by joining strings.
+ * API directly, so the NestJS DTO validators, Prisma parameterized queries, and server
+ * checks stay the real controls. Values never reach SQL as text here.
  */
 
 /**
@@ -43,6 +42,46 @@ export function cleanName(value: string, max = 100): string {
 /** A phone number as typed: digits, spaces, a leading plus and hyphens only. */
 export function cleanPhone(value: string, max = 20): string {
   return cleanText(value, max).replace(/[^\d\s+-]/g, "");
+}
+
+/**
+ * Detects contact leaks in in-app chat: email addresses, phone numbers,
+ * WhatsApp, Telegram, or external chat handles, maintaining two-channel isolation
+ * and doer anonymity (PRD BR-014, §13).
+ */
+export function checkDisallowedContactInfo(text: string): string | null {
+  if (!text) return null;
+  // Emails
+  if (/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/i.test(text)) {
+    return "Sharing personal email addresses is not permitted in task chat.";
+  }
+  // Phone numbers (10 digits, optional country code +91 or separators)
+  if (/(?:\+?91[\s-]?)?[6-9]\d{4}[\s-]?\d{5}\b/.test(text) || /\b\d{10,12}\b/.test(text.replace(/[\s-]/g, ""))) {
+    return "Sharing phone numbers is not permitted in task chat.";
+  }
+  // External messaging links
+  if (/(wa\.me|t\.me|telegram\.me|discord\.gg|chat\.whatsapp\.com)/i.test(text)) {
+    return "Sharing external chat links is not permitted in task chat.";
+  }
+  return null;
+}
+
+/**
+ * Strips prototype pollution keys and NoSQL operator injections from payloads.
+ */
+export function sanitizePayload<T>(input: T): T {
+  if (input === null || typeof input !== "object") return input;
+  if (Array.isArray(input)) {
+    return input.map((item) => sanitizePayload(item)) as unknown as T;
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(input as Record<string, unknown>)) {
+    if (key === "__proto__" || key === "constructor" || key === "prototype" || key.startsWith("$")) {
+      continue;
+    }
+    clean[key] = sanitizePayload(value);
+  }
+  return clean as T;
 }
 
 export type SafeFileKind = "jpeg" | "png" | "webp" | "pdf";

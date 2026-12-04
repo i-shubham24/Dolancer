@@ -71,8 +71,7 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes("node_modules")) return undefined;
           if (/node_modules\/(react|react-dom|react-router|react-router-dom|scheduler)\//.test(id)) return "react";
-          // The whole client, not just its entry file: auth, realtime, storage and postgrest.
-          if (/node_modules\/(@supabase|iceberg-js)\//.test(id)) return "supabase";
+          if (/node_modules\/(socket\.io-client|engine\.io-client)\//.test(id)) return "realtime";
           if (/node_modules\/(framer-motion|motion-dom|motion-utils)\//.test(id)) return "motion";
           if (id.includes("node_modules/@tanstack/")) return "query";
           return undefined;

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams, Link, useLocation } from "react-router-dom";
-import { ArrowLeft, Mail } from "lucide-react";
+import { ArrowLeft, Check, Mail } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
@@ -10,9 +10,32 @@ import { isDemo } from "@/lib/demo-data";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { emailSchema, otpCodeSchema } from "@/lib/validations";
-import { sendEmailOtp, verifyEmailOtp, signInWithGoogle, signInDemo } from "./api";
+import { destinationAfterSignIn, sendEmailOtp, verifyEmailOtp, signInWithGoogle, signInDemo } from "./api";
+import { cn } from "@/lib/cn";
 
 type Stage = "email" | "code";
+
+/**
+ * A consent tick in the app's own style. It stays a real checkbox inside a label,
+ * because the text holds links, and a link cannot sit inside a button.
+ */
+function ConsentTick({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: React.ReactNode }) {
+  return (
+    <label className="flex min-h-[44px] cursor-pointer items-start gap-3 py-1">
+      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
+      <span
+        className={cn(
+          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary",
+          checked ? "bg-success-dot text-white" : "bg-white ring-2 ring-line-card",
+        )}
+        aria-hidden="true"
+      >
+        {checked ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : null}
+      </span>
+      <span>{children}</span>
+    </label>
+  );
+}
 
 export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const titleRef = useRef<HTMLDivElement>(null);
@@ -22,6 +45,13 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  // Spam-check tokens work once. Bumping this draws a fresh widget after each send.
+  const [captchaRound, setCaptchaRound] = useState(0);
+  const needsCaptcha = !isDemo() && turnstileConfigured();
+  function spendCaptcha() {
+    setCaptchaToken(null);
+    setCaptchaRound((round) => round + 1);
+  }
   const [cooldown, setCooldown] = useState(0);
   const [sends, setSends] = useState(0);
   const [ageConfirmed, setAgeConfirmed] = useState(false);
@@ -73,6 +103,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setError(null);
     try {
       await sendEmailOtp(parseResult.data, isSignUp);
+      spendCaptcha();
       setStage("code");
       setSends((count) => count + 1);
       setCooldown(30);
@@ -84,11 +115,12 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   async function handleResend() {
-    if (isDemo() || busy || cooldown > 0 || sendLimitReached) return;
+    if (isDemo() || busy || cooldown > 0 || sendLimitReached || (needsCaptcha && !captchaToken)) return;
     setBusy(true);
     setError(null);
     try {
       await sendEmailOtp(email.trim(), isSignUp);
+      spendCaptcha();
       setSends((count) => count + 1);
       setCooldown(30);
     } catch (cause) {
@@ -111,7 +143,8 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setError(null);
     try {
       await verifyEmailOtp(email.trim(), parseResult.data);
-      navigate(next, { replace: true });
+      // A new account made with an email code still needs the country step.
+      navigate(await destinationAfterSignIn(next), { replace: true });
     } catch (cause) {
       setError(toUserError(cause, "That code did not work. Request a new one and try again."));
     } finally {
@@ -128,9 +161,10 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setBusy(true);
     setError(null);
     try {
-      await signInWithGoogle(next);
+      await signInWithGoogle();
     } catch (cause) {
-      setError(toUserError(cause, "Google sign-in failed. Try again."));
+      const msg = cause instanceof Error ? cause.message : "";
+      setError(msg || toUserError(cause, "Google sign-in failed. Try again."));
       setBusy(false);
     }
   }
@@ -143,7 +177,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
       <div className="pointer-events-none absolute -left-16 top-2 h-28 w-28 rounded-full bg-primary-light blur-2xl sm:-left-28 sm:-top-8" aria-hidden="true" />
       <div className="pointer-events-none absolute -right-12 bottom-16 h-36 w-36 rounded-full bg-primary-light blur-3xl" aria-hidden="true" />
       <motion.div initial={rise} animate={{ opacity: 1, y: 0 }} transition={spring} className="relative">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="mb-4">
           <Link 
             to="/" 
             className="inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 -ml-2 text-sm font-semibold text-ink-2 transition-colors hover:bg-surface hover:text-ink"
@@ -152,7 +186,10 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
             Back to main site
           </Link>
-          <h1 className="text-xl sm:text-2xl font-black tracking-tight text-ink font-display">
+        </div>
+
+        <div className="mb-7 max-w-lg space-y-2">
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-ink font-display">
             {isSignUp ? (
               <>
                 Create your{" "}
@@ -169,9 +206,6 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
               </>
             )}
           </h1>
-        </div>
-
-        <div className="mb-7 max-w-lg">
           <p className="max-w-md text-sm sm:text-base leading-relaxed text-ink-2">
             {isSignUp
               ? "Join in minutes. Projects come to you, and the pay is agreed upfront."
@@ -218,30 +252,27 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
           </div>
           {isSignUp ? (
             <div className="space-y-3 rounded-2xl border border-line-card bg-surface-2 p-4 text-sm text-ink-2">
-              <label className="flex items-start gap-3">
-                <input type="checkbox" checked={ageConfirmed} onChange={(event) => setAgeConfirmed(event.target.checked)} className="mt-0.5 h-4 w-4 accent-highlight" />
-                <span>I confirm that I am 18 years of age or older.</span>
-              </label>
-              <label className="flex items-start gap-3">
-                <input type="checkbox" checked={termsAccepted} onChange={(event) => setTermsAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 accent-highlight" />
-                <span>I agree to the <Link to="/legal/terms" className="font-bold underline underline-offset-2">Terms and Conditions</Link>.</span>
-              </label>
-              <label className="flex items-start gap-3">
-                <input type="checkbox" checked={privacyAccepted} onChange={(event) => setPrivacyAccepted(event.target.checked)} className="mt-0.5 h-4 w-4 accent-highlight" />
-                <span>I have read the <Link to="/legal/privacy" className="font-bold underline underline-offset-2">Privacy Policy</Link>.</span>
-              </label>
+              <ConsentTick checked={ageConfirmed} onChange={setAgeConfirmed}>
+                I confirm that I am 18 years of age or older.
+              </ConsentTick>
+              <ConsentTick checked={termsAccepted} onChange={setTermsAccepted}>
+                I agree to the <Link to="/legal/terms" className="font-bold underline underline-offset-2">Terms and Conditions</Link>.
+              </ConsentTick>
+              <ConsentTick checked={privacyAccepted} onChange={setPrivacyAccepted}>
+                I have read the <Link to="/legal/privacy" className="font-bold underline underline-offset-2">Privacy Policy</Link>.
+              </ConsentTick>
             </div>
           ) : null}
           <Button
             type="submit"
             size="lg"
             className="w-full min-h-[44px]"
-            disabled={busy || !email.trim() || !canCreateAccount || (turnstileConfigured() && !captchaToken)}
+            disabled={busy || !email.trim() || !canCreateAccount || (needsCaptcha && !captchaToken)}
           >
             <Mail className="h-4 w-4" aria-hidden="true" />
             {busy ? "Sending code..." : "Email me a code"}
           </Button>
-          <Turnstile onVerify={setCaptchaToken} />
+          <Turnstile key={captchaRound} onVerify={setCaptchaToken} />
         </form>
       ) : (
         <form onSubmit={handleVerify} className="space-y-4">
@@ -288,12 +319,14 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             <button
               type="button"
               onClick={() => void handleResend()}
-              disabled={busy || cooldown > 0 || sendLimitReached}
+              disabled={busy || cooldown > 0 || sendLimitReached || (needsCaptcha && !captchaToken)}
               className="min-h-[44px] shrink-0 px-2 font-bold text-ink underline decoration-2 underline-offset-2 disabled:text-ink-3 disabled:no-underline"
             >
               Resend code
             </button>
           </div>
+          {/* A resend needs its own spam check, drawn once the cooldown is over. */}
+          {needsCaptcha && cooldown <= 0 && !sendLimitReached ? <Turnstile key={captchaRound} onVerify={setCaptchaToken} /> : null}
         </form>
       )}
 

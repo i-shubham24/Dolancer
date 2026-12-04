@@ -110,6 +110,7 @@ export function CommandMenu() {
         <Dialog.Overlay className="fixed inset-0 z-50 bg-ink/40" />
         <Dialog.Content
           aria-label="Quick navigation"
+          aria-describedby={undefined}
           className="fixed left-1/2 top-[12vh] z-50 w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-2xl border border-line-card bg-surface shadow-soft-lg focus:outline-none"
         >
           <div className="flex items-center gap-2.5 border-b border-line-subtle px-4 py-3">
@@ -134,6 +135,10 @@ export function CommandMenu() {
               }}
               placeholder="Where to? Try earnings, offers, training..."
               aria-label="Where to"
+              role="combobox"
+              aria-expanded
+              aria-controls="command-results"
+              aria-activedescendant={results[active] ? `command-${results[active].id}` : undefined}
               autoComplete="off"
               spellCheck={false}
               className="min-w-0 flex-1 bg-transparent text-sm font-semibold outline-none placeholder:text-ink-3"
@@ -143,14 +148,21 @@ export function CommandMenu() {
             </kbd>
           </div>
 
-          <ul role="listbox" aria-label="Destinations" className="max-h-[50vh] overflow-y-auto p-2">
+          <ul id="command-results" role="listbox" aria-label="Destinations" className="max-h-[50vh] overflow-y-auto p-2">
             {results.length === 0 ? (
               <li className="px-3 py-6 text-center text-sm text-ink-2">
                 Nothing matches that. Try offers, earnings or training.
               </li>
             ) : (
               results.map((action, index) => (
-                <li key={action.id} role="option" aria-selected={index === active}>
+                <li
+                  key={action.id}
+                  id={`command-${action.id}`}
+                  role="option"
+                  aria-selected={index === active}
+                  // Keep the highlighted row in view while moving with the arrow keys.
+                  ref={index === active ? (node) => node?.scrollIntoView({ block: "nearest" }) : undefined}
+                >
                   <button
                     type="button"
                     onMouseEnter={() => {

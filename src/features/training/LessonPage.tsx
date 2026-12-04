@@ -48,18 +48,24 @@ export function LessonPage() {
   const grade = useMutation({
     mutationFn: (ordered: number[]) => gradeLesson(id, ordered),
     onSuccess: async (outcome) => {
-      setResult(outcome);
-      if (outcome.passed) {
-        // The database owns the answer key and the pass mark; completion is only
-        // recorded once it says so.
-        await markComplete(id);
-        toast.success(`Passed with ${outcome.score}%. Module complete.`);
-        invalidate();
-        // Back to the list of modules, where the next one is waiting.
-        navigate("/training");
-      } else {
+      if (!outcome.passed) {
+        setResult(outcome);
         toast.warning(`Scored ${outcome.score}%. Review and try again.`);
+        return;
       }
+      // The database owns the answer key and the pass mark; completion is only
+      // recorded once it says so. "Module complete" shows only once it is saved.
+      try {
+        await markComplete(id);
+      } catch (error) {
+        toast.error(toUserError(error, "You passed, but it did not save. Submit your answers again."));
+        return;
+      }
+      setResult(outcome);
+      toast.success(`Passed with ${outcome.score}%. Module complete.`);
+      invalidate();
+      // Back to the list of modules, where the next one is waiting.
+      navigate("/training");
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not grade. Try again.")),
   });
@@ -233,7 +239,17 @@ export function LessonPage() {
               {grade.isPending ? "Checking..." : result && !result.passed ? "Try again" : "Submit answers"}
             </Button>
           </motion.section>
+        ) : questions.isLoading ? (
+          <div className="skeleton h-40 w-full rounded-[20px]" aria-busy="true" />
+        ) : questions.isError ? (
+          <motion.div variants={cardMotion} className={cn(CARD, "items-center gap-3 p-6 text-center")}>
+            <p className="text-sm font-bold">The quick check did not load.</p>
+            <Button variant="outline" onClick={() => void questions.refetch()}>
+              Try again
+            </Button>
+          </motion.div>
         ) : !data.completed ? (
+          // Only modules with no quiz at all can be marked complete by hand.
           <motion.div variants={cardMotion}>
             <Button size="lg" className="w-full" disabled={complete.isPending} onClick={() => complete.mutate()}>
               {complete.isPending ? "Saving..." : "Mark as complete"}

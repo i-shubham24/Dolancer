@@ -1,62 +1,117 @@
-import { supabase } from "@/lib/supabase";
-import { callRowRpc, unwrap } from "@/lib/rpc";
-import { selectColumns } from "@/lib/select";
+import { api } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
 import { demo, demoRespond, isDemo } from "@/lib/demo-data";
-import type { EarningsSummaryRow, LedgerDoerRow } from "@/types/database";
-import type { EarningsSummary } from "@/types/domain";
+import type { EarningsBalances, EarningsSummary } from "@/types/domain";
 
 export interface LedgerRow {
   id: string;
   projectId: string;
   amountPaise: number;
   createdAt: string;
+  tdsPaise?: number;
+  netPaise?: number;
+  status?: string;
+}
+
+export interface EarningsPayoutDto {
+  id: string;
+  projectId: string;
+  grossInrMinor?: number | string | null;
+  amountPaise?: number | string | null;
+  tdsInrMinor?: number | string | null;
+  netInrMinor?: number | string | null;
+  status?: "queued" | "processing" | "sending" | "paid" | "failed" | "rerouted" | "withheld";
+  methodKind?: "upi" | "bank";
+  methodType?: "upi" | "bank";
+  methodName?: string;
+  methodDisplay?: string;
+  utr?: string | null;
+  approvedAt?: string;
+  settledAt?: string | null;
+  createdAt?: string;
+}
+
+export interface EarningsApiDto {
+  balances?: EarningsBalances;
+  fy?: string;
+  grossInrMinor?: number | string;
+  tdsInrMinor?: number | string;
+  netInrMinor?: number | string;
+  payouts?: EarningsPayoutDto[];
+}
+
+export interface TdsCertificate {
+  id: string;
+  fy: string;
+  quarter?: string;
+  downloadUrl?: string;
+  issuedAt?: string;
 }
 
 /**
- * Lifetime figures.
- *
- * doer_earnings_summary() is a table-returning function, so a single logical row
- * still arrives as an array. It sums release_doer legs as gross and tax legs as
- * withheld, both scoped to the caller, and returns net as the difference.
+ * Earnings summary from `GET /api/v1/doer/earnings` (available/pending/lifetime balances,
+ * gross, Section 194J TDS withheld, and net payouts).
  */
 export async function fetchEarningsSummary(): Promise<EarningsSummary> {
   if (isDemo()) return demoRespond(() => demo.earnings);
 
-  const row = unwrap(await callRowRpc<EarningsSummaryRow>("doer_earnings_summary"));
+  const data = await api.get<EarningsApiDto>("/doer/earnings");
+  const payouts = data?.payouts ?? [];
+  const grossFromPayouts = payouts.reduce(
+    (sum, row) => sum + toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
+    0,
+  );
+  const tdsFromPayouts = payouts.reduce((sum, row) => sum + toPaise(row.tdsInrMinor ?? 0), 0);
+  const netFromPayouts = payouts.reduce(
+    (sum, row) => sum + toPaise(row.netInrMinor ?? row.grossInrMinor ?? row.amountPaise ?? 0),
+    0,
+  );
+
+  const grossPaise = data?.grossInrMinor !== undefined ? toPaise(data.grossInrMinor) : grossFromPayouts;
+  const taxWithheldPaise = data?.tdsInrMinor !== undefined ? toPaise(data.tdsInrMinor) : tdsFromPayouts;
+  const netPaise =
+    data?.netInrMinor !== undefined
+      ? toPaise(data.netInrMinor)
+      : data?.balances?.lifetimePaidInrMinor !== undefined
+        ? toPaise(data.balances.lifetimePaidInrMinor)
+        : netFromPayouts;
+
   return {
-    grossPaise: toPaise(row?.gross_paise),
-    taxWithheldPaise: toPaise(row?.tax_withheld_paise),
-    netPaise: toPaise(row?.net_paise),
+    grossPaise,
+    taxWithheldPaise,
+    netPaise,
+    balances: data?.balances,
+    fy: data?.fy,
   };
 }
 
-/**
- * The payout history.
- *
- * ledger_doer is already filtered to this doer's release_doer legs, so every row
- * here is money that has been released. There is no status column to render and no
- * pending rows to miss: the view cannot contain them.
- *
- * The per-row tax split is deliberately absent. Tax legs are written per
- * beneficiary at release against cumulative financial-year earnings, and
- * ledger_doer does not expose them, so any per-project TDS figure shown here would
- * be a guess. The withheld total comes from the summary instead.
- */
 export async function fetchLedger(): Promise<LedgerRow[]> {
   if (isDemo()) return demoRespond(() => demo.ledger);
 
-  const { data, error } = await supabase
-    .from("ledger_doer")
-    .select(selectColumns("id", "project_id", "entry_type", "amount_paise", "created_at"))
-    .order("created_at", { ascending: false })
-    .limit(100);
-  if (error) throw new Error(error.message);
+  const data = await api.get<EarningsApiDto>("/doer/earnings");
+  return (data?.payouts ?? [])
+    .filter((row) => row.status !== "withheld" && row.status !== "failed")
+    .map((row) => ({
+      id: row.id,
+      projectId: row.projectId,
+      amountPaise: toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
+      tdsPaise: toPaise(row.tdsInrMinor ?? 0),
+      netPaise: toPaise(row.netInrMinor ?? row.grossInrMinor ?? row.amountPaise ?? 0),
+      createdAt: row.createdAt ?? row.approvedAt ?? new Date().toISOString(),
+      status: row.status,
+    }))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
 
-  return ((data as unknown as LedgerDoerRow[] | null) ?? []).map((row) => ({
-    id: row.id,
-    projectId: row.project_id,
-    amountPaise: toPaise(row.amount_paise),
-    createdAt: row.created_at,
-  }));
+export async function fetchEarningsStatementCsv(fy: string): Promise<Blob> {
+  if (isDemo()) {
+    throw new Error("Server statements are unavailable in demo mode.");
+  }
+  return api.blob(`/doer/earnings/statements/${encodeURIComponent(fy)}`);
+}
+
+export async function fetchTdsCertificates(): Promise<TdsCertificate[]> {
+  if (isDemo()) return demoRespond(() => []);
+  const res = await api.get<{ items?: TdsCertificate[] } | TdsCertificate[]>("/doer/earnings/tds-certificates");
+  return Array.isArray(res) ? res : (res?.items ?? []);
 }

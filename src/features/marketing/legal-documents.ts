@@ -221,7 +221,7 @@ Your full bank account number is not stored by Dolancer. It is exchanged for a t
 
 We share personal data only with providers that help us run the service, and only as far as each task needs:
 
-- Supabase, for the database, sign-in and file storage.
+- Managed cloud infrastructure, for the application server, database, authentication and encrypted file storage.
 - Vercel, for hosting this website.
 - Cloudflare Turnstile, where enabled, to tell people from bots at sign-in and on support forms.
 - Google Fonts, which delivers the typeface and so receives your IP address.

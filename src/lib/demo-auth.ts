@@ -1,4 +1,4 @@
-import type { Session, User } from "@supabase/supabase-js";
+import type { AuthSession, AuthUser } from "./api-client";
 import { env } from "./env";
 
 /**
@@ -13,22 +13,17 @@ export function isDemo(): boolean {
 
 export const DEMO_USER_ID = "5b1f0c3e-8a47-4d2b-9e6a-1c7d2f4a8b90";
 
-const DEMO_USER: User = {
+const DEMO_USER: AuthUser = {
   id: DEMO_USER_ID,
   email: "shubham@example.com",
-  app_metadata: {},
-  user_metadata: { full_name: "Shubham" },
-  aud: "authenticated",
-  created_at: new Date(Date.now() - 120 * 86_400_000).toISOString(),
+  role: "doer",
+  fullName: "Shubham",
 };
 
-function demoSession(): Session {
+function demoSession(): AuthSession {
   return {
-    access_token: "demo",
-    refresh_token: "demo",
-    token_type: "bearer",
-    expires_in: 3600,
-    expires_at: Math.floor(Date.now() / 1000) + 3600,
+    accessToken: "demo",
+    refreshToken: "demo",
     user: DEMO_USER,
   };
 }
@@ -38,7 +33,7 @@ function demoSession(): Session {
  * sessionStorage, so a reload keeps you signed in and closing the tab signs you out.
  */
 const SIGNED_IN_KEY = "dolancer.demo.signedIn";
-const authListeners = new Set<(session: Session | null) => void>();
+const authListeners = new Set<(session: AuthSession | null) => void>();
 
 function readSignedIn(): boolean {
   try {
@@ -57,12 +52,12 @@ function writeSignedIn(signedIn: boolean): void {
   }
 }
 
-function emitAuth(session: Session | null): void {
+function emitAuth(session: AuthSession | null): void {
   for (const listener of authListeners) listener(session);
 }
 
 export const demoAuth = {
-  getSession(): Session | null {
+  getSession(): AuthSession | null {
     return readSignedIn() ? demoSession() : null;
   },
   signIn(): void {
@@ -73,8 +68,7 @@ export const demoAuth = {
     writeSignedIn(false);
     emitAuth(null);
   },
-  /** The demo counterpart of supabase.auth.onAuthStateChange. Returns the unsubscribe. */
-  onChange(listener: (session: Session | null) => void): () => void {
+  onChange(listener: (session: AuthSession | null) => void): () => void {
     authListeners.add(listener);
     return () => {
       authListeners.delete(listener);

@@ -37,15 +37,20 @@ export const applicationBioSchema = z
   .min(20, "Please provide a little more detail (at least 20 characters).")
   .max(2000, "Bio is too long. Please keep it under 2000 characters.");
 
+/** The same limits the ticket forms enforce as you type; the database should match. */
+export const TICKET_LIMITS = { subject: 120, body: 4000 } as const;
+
 export const supportTicketSchema = z.object({
   subject: z
     .string()
-    .min(5, "Subject must be at least 5 characters.")
-    .max(100, "Subject is too long."),
+    .trim()
+    .min(4, "Add a short summary of at least 4 characters.")
+    .max(TICKET_LIMITS.subject, "Subject is too long."),
   body: z
     .string()
-    .min(10, "Please provide more details.")
-    .max(2000, "Message is too long."),
+    .trim()
+    .min(11, "Tell us a little more, at least a sentence.")
+    .max(TICKET_LIMITS.body, "Message is too long."),
 });
 
 /**

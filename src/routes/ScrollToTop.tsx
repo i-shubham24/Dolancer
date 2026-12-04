@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigationType } from "react-router-dom";
 
 /**
  * Start every navigation at the top.
@@ -15,6 +15,7 @@ import { useLocation } from "react-router-dom";
  */
 export function ScrollToTop() {
   const { pathname, hash } = useLocation();
+  const navigationType = useNavigationType();
   const prevPathRef = useRef(pathname);
 
   useEffect(() => {
@@ -26,13 +27,13 @@ export function ScrollToTop() {
       return;
     }
 
-    const navigation = window.performance?.getEntriesByType?.("navigation")?.[0] as
-      | PerformanceNavigationTiming
-      | undefined;
-    if (navigation?.type === "back_forward") return;
+    // This navigation, not how the page was first loaded: arriving with the back button
+    // must not switch scroll-to-top off for the rest of the visit.
+    if (navigationType === "POP") return;
 
     if (hash) {
-      const target = document.querySelector(hash);
+      // By id, so a hash that is not a valid selector (#1, say) cannot throw.
+      const target = document.getElementById(decodeURIComponent(hash.slice(1)));
       if (target) {
         const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
         target.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
@@ -41,7 +42,7 @@ export function ScrollToTop() {
     }
 
     window.scrollTo({ top: 0, left: 0, behavior: "smooth" });
-  }, [pathname, hash]);
+  }, [pathname, hash, navigationType]);
 
   return null;
 }

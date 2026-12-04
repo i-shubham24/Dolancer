@@ -8,14 +8,14 @@ import { qk } from "@/lib/query-keys";
 import { fetchThreadId } from "./api";
 import { Conversation } from "./Conversation";
 
-/** The project workspace chat header visible to supervisor and client. */
+/** The task chat header. Only the doer and their supervisor can read this chat. */
 export function SupervisorHeader({ category }: { category?: string } = {}) {
   return (
     <div className="flex items-center gap-3 border-b border-line-subtle px-4 py-3.5">
       <SupervisorAvatar category={category} size="sm" />
       <div className="min-w-0">
-        <h2 className="text-[15px] font-extrabold tracking-[-0.02em]">Project Discussion</h2>
-        <p className="text-[11.5px] font-semibold text-ink-muted">Accessible by client & supervisor</p>
+        <h2 className="text-[15px] font-extrabold tracking-[-0.02em]">Supervisor chat</h2>
+        <p className="text-[11.5px] font-semibold text-ink-muted">Only you and your supervisor see this</p>
       </div>
     </div>
   );
@@ -78,8 +78,8 @@ export function ChatPanel({
       label="Project discussion"
       fill={fill}
       className={className}
-      placeholder="Message project workspace (supervisor & client)..."
-      emptyText="No messages yet. Send project updates here (accessible by supervisor & client)."
+      placeholder="Message your supervisor"
+      emptyText="No messages yet. Send your supervisor updates and questions here."
     />
   );
 }

@@ -145,11 +145,11 @@ export function TrainingPage() {
           >
             <ProgressRing done={done} total={required.length} />
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-bold text-white/80">Required to get offers</p>
+              <p className="text-[13px] font-bold text-white/80">Readiness score</p>
               <h2 className="mt-0.5 text-xl font-extrabold tracking-[-0.03em]">
-                {allDone ? "All required modules done" : `${required.length - done} of ${required.length} left`}
+                {allDone ? "All readiness modules done" : `${required.length - done} of ${required.length} left`}
               </h2>
-              <p className="mt-1 text-sm text-white/85">{allDone ? "Pick a free course below to sharpen your skills." : "Finish these to unlock assigned offers."}</p>
+              <p className="mt-1 text-sm text-white/85">{allDone ? "Pick a free course below to sharpen your skills." : "Finish these short modules to boost your readiness score. Does not block offers."}</p>
             </div>
             {next ? (
               <Button asChild variant="outline" className="w-full shrink-0 border-white/0 bg-white text-primary hover:bg-white/90 sm:w-auto">

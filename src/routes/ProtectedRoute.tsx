@@ -1,9 +1,10 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
 import { SkeletonCard, SkeletonTile } from "@/components/brutal/Skeleton";
+import { MfaGate } from "@/features/auth/MfaGate";
 
 /**
- * Requires a session, and nothing more.
+ * Requires a session, and the 2FA step when the account has it turned on.
  *
  * Deliberately does NOT gate on role. A fresh account is profiles.role = "user"
  * until an approved application flips it to "doer", and the platform rule is that a
@@ -36,5 +37,6 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return <Navigate to={`/sign-in?next=${encodeURIComponent(next)}`} replace />;
   }
 
-  return <>{children}</>;
+  // Accounts with 2FA turned on must pass it before the app opens.
+  return <MfaGate userId={session.user.id}>{children}</MfaGate>;
 }

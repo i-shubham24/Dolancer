@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -36,6 +36,7 @@ const STATUS: Record<Payout["status"], { label: string; dot: string; text: strin
   paid: { label: "In your account", dot: "bg-success-dot", text: "text-success-ink" },
   rerouted: { label: "UPI failed, sent to bank", dot: "bg-warning-dot", text: "text-warning-ink" },
   failed: { label: "Did not go through", dot: "bg-danger-dot", text: "text-danger-ink" },
+  withheld: { label: "Tax withheld / On hold", dot: "bg-warning-dot", text: "text-warning-ink" },
 };
 
 /** A coloured dot and plain words. No pill, so the row stays calm. */
@@ -63,11 +64,14 @@ function csvCell(value: string): string {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
+/** Full date with the year, so a statement spanning financial years is unambiguous. */
+const STATEMENT_DATE = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
 function downloadStatement(payouts: Payout[], titles: Map<string, string>) {
   const rows = [
     ["Approved", "Task", "Amount (INR, before tax)", "Status", "Sent to", "UTR"],
     ...payouts.map((payout) => [
-      formatDateTime(payout.approvedAt),
+      STATEMENT_DATE.format(new Date(payout.approvedAt)),
       titles.get(payout.projectId) ?? "A finished task",
       (payout.amountPaise / 100).toFixed(2),
       STATUS[payout.status].label,
@@ -81,7 +85,8 @@ function downloadStatement(payouts: Payout[], titles: Map<string, string>) {
   link.href = url;
   link.download = "dolancer-payouts.csv";
   link.click();
-  URL.revokeObjectURL(url);
+  // Revoking straight away can cancel the download in some browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Approved, sending, in the account: where a payout on its way has got to. */
@@ -169,7 +174,7 @@ function MethodRow({
         <span className={cn("block text-xs font-bold", waiting ? "text-warning-ink" : "text-ink-2")}>{role}</span>
       </span>
       <span className="col-span-2 flex justify-end gap-4 sm:col-span-1 sm:flex-col sm:items-end sm:gap-1.5">
-        <button type="button" onClick={onChange} className="text-[13px] font-extrabold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary">
+        <button type="button" onClick={onChange} className="-my-2 min-h-[44px] px-1 text-[13px] font-extrabold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary">
           Change
         </button>
         {!method.primary ? (
@@ -177,7 +182,7 @@ function MethodRow({
             type="button"
             onClick={onMakeFirst}
             disabled={busy}
-            className="text-[13px] font-extrabold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
+            className="-my-2 min-h-[44px] px-1 text-[13px] font-extrabold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-primary disabled:opacity-50"
           >
             Make first
           </button>
@@ -207,6 +212,14 @@ export function PayoutsPage() {
   const earnings = useEarningsSummary();
   const active = useActiveProjects();
   const closed = useProjects("closed");
+
+  // When a payout on its way lands, the earnings totals change too.
+  const sendingCount = (payouts.data ?? []).filter((payout) => payout.status === "sending").length;
+  const lastSending = useRef(sendingCount);
+  useEffect(() => {
+    if (sendingCount < lastSending.current) void queryClient.invalidateQueries({ queryKey: qk.earnings.all() });
+    lastSending.current = sendingCount;
+  }, [sendingCount, queryClient]);
 
   const [dialog, setDialog] = useState<{ kind: PayoutMethodKind; replacing: PayoutMethod | null } | null>(null);
   const [fy, setFy] = useState("all");
@@ -238,6 +251,8 @@ export function PayoutsPage() {
   const waitingApproval = (active.data ?? [])
     .filter((project) => project.status === "in_review" || project.status === "delivered")
     .reduce((sum, project) => sum + project.payoutPaise, 0);
+  const availableBalance = earnings.data?.balances?.availableInrMinor ?? onItsWay;
+  const pendingBalance = earnings.data?.balances?.pendingInrMinor ?? waitingApproval;
 
   const methodList = methods.data ?? [];
   const missingKind: PayoutMethodKind | null = !methodList.some((method) => method.kind === "upi")
@@ -304,7 +319,7 @@ export function PayoutsPage() {
             )}
             <p className="flex items-start gap-2.5 rounded-2xl bg-panel/60 px-3.5 py-3 text-[12.5px] font-semibold text-ink-2">
               <Lock className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
-              Changing where your pay goes needs a code sent to your phone. New details start getting payouts after 24 hours, so nobody else can move your money.
+              Changing where your pay goes needs a code sent to your email. New details start getting payouts after 24 hours, so nobody else can move your money.
             </p>
             {missingKind && !methods.isLoading && !methods.isError ? (
               <Button variant="outline" className="w-full" onClick={() => setDialog({ kind: missingKind, replacing: null })}>
@@ -315,17 +330,28 @@ export function PayoutsPage() {
           </motion.section>
 
           <motion.section variants={cardMotion} className={cn(CARD, "gap-1")} aria-labelledby="money">
-            <h2 id="money" className="mb-2 text-[16px] font-extrabold tracking-[-0.02em]">
-              Money
+            <h2 id="money" className="text-[16px] font-extrabold tracking-[-0.02em]">
+              Earnings & Payout Breakdown
             </h2>
+            <p className="mb-2 text-xs font-semibold text-ink-muted">
+              Section 194J TDS (10% over ₹30,000 threshold) credited to your PAN.
+            </p>
             {[
-              { label: "On its way", value: onItsWay, loading: payouts.isLoading },
-              { label: "Waiting for approval", value: waitingApproval, loading: active.isLoading },
-              { label: "Paid to you, after tax", value: earnings.data?.netPaise ?? 0, loading: earnings.isLoading },
+              { label: "Available / Released Balance", value: availableBalance, loading: payouts.isLoading || earnings.isLoading },
+              { label: "Pending Payout (delivered, awaiting approval)", value: pendingBalance, loading: active.isLoading || earnings.isLoading },
+              { label: "Gross approved earnings", value: earnings.data?.grossPaise ?? 0, loading: earnings.isLoading },
+              { label: "Section 194J tax withheld (10%)", value: earnings.data?.taxWithheldPaise ?? 0, loading: earnings.isLoading, isTax: true },
+              { label: "Net paid to your account", value: earnings.data?.balances?.lifetimePaidInrMinor ?? earnings.data?.netPaise ?? 0, loading: earnings.isLoading, highlight: true },
             ].map((row) => (
-              <div key={row.label} className="flex items-center justify-between gap-3 border-b border-line-subtle py-2.5 last:border-0">
-                <span className="text-[13.5px] font-semibold text-ink-2">{row.label}</span>
-                {row.loading ? <span className="skeleton h-4 w-16 rounded" /> : <span className="text-[14.5px] font-extrabold tabular-nums">{formatPaise(row.value)}</span>}
+              <div key={row.label} className={cn("flex items-center justify-between gap-3 border-b border-line-subtle py-2.5 last:border-0", row.highlight && "font-extrabold text-ink")}>
+                <span className={cn("text-[13.5px]", row.highlight ? "font-extrabold text-ink" : "font-semibold text-ink-2")}>{row.label}</span>
+                {row.loading ? (
+                  <span className="skeleton h-4 w-16 rounded" />
+                ) : (
+                  <span className={cn("text-[14.5px] tabular-nums", row.isTax && "text-warning-ink font-bold", row.highlight && "text-[15px] font-extrabold")}>
+                    {row.isTax && row.value > 0 ? `- ${formatPaise(row.value)}` : formatPaise(row.value)}
+                  </span>
+                )}
               </div>
             ))}
           </motion.section>

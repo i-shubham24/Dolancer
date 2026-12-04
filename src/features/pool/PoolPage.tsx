@@ -58,7 +58,11 @@ export function PoolPage() {
     }, { replace: true });
   }, [wanted, pool.data, setParams]);
 
-  const blockedReason = unverified ? "Finish your setup before accepting offers." : null;
+  const blockedReason = unverified
+    ? "Finish your setup before accepting offers."
+    : activeCount >= 3
+      ? "At maximum project capacity (3/3)"
+      : null;
 
   return (
     <div>

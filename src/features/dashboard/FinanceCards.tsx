@@ -93,7 +93,7 @@ export function MoneySplitCard({ earnings, loading }: { earnings: EarningsSummar
           <div className="flex items-center justify-between gap-3">
             <dt className="flex items-center gap-2 font-semibold text-ink-2">
               <span className="h-2.5 w-2.5 rounded-full bg-warning-dot" aria-hidden="true" />
-              Tax withheld
+              Section 194J tax withheld
             </dt>
             <dd className="font-bold tabular-nums text-warning-ink">- {formatPaise(tax)}</dd>
           </div>
@@ -149,7 +149,7 @@ export function PayoutHistory({
       <PanelHeader
         id="payout-history"
         title="Payout history"
-        sub="Released to your bank, before tax"
+        sub="Approved payouts, amounts before tax"
         right={
           years.length > 0 ? (
             <Select

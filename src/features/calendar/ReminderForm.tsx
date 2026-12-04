@@ -29,6 +29,18 @@ const triggerClass =
  * Add a reminder. Saved in this browser only, which the form says plainly, because
  * a doer who adds one on a laptop will not find it on their phone.
  */
+/**
+ * 10 am, unless the day is today and 10 am has gone: then the next half hour, so
+ * Save works without touching the time.
+ */
+function defaultTime(dayInput: string): string {
+  const now = new Date();
+  if (dayInput !== toDateInput(now) || now.getHours() < 10) return "10:00";
+  const minutes = now.getHours() * 60 + now.getMinutes() + 1;
+  const capped = Math.min(Math.ceil(minutes / 30) * 30, 23 * 60 + 30);
+  return `${String(Math.floor(capped / 60)).padStart(2, "0")}:${String(capped % 60).padStart(2, "0")}`;
+}
+
 export function ReminderForm({
   projects,
   defaultDay,
@@ -46,13 +58,15 @@ export function ReminderForm({
   const id = useId();
   const [title, setTitle] = useState("");
   const [day, setDay] = useState(() => toDateInput(defaultDay ?? addDays(new Date(), 1)));
-  const [time, setTime] = useState("10:00");
+  const [time, setTime] = useState(() => defaultTime(day));
   const [projectId, setProjectId] = useState(defaultProjectId ?? "");
   const [error, setError] = useState<string | null>(null);
 
   const defaultKey = defaultDay ? toDateInput(defaultDay) : null;
   useEffect(() => {
-    if (defaultKey) setDay(defaultKey);
+    if (!defaultKey) return;
+    setDay(defaultKey);
+    setTime(defaultTime(defaultKey));
   }, [defaultKey]);
 
   function submit(event: React.FormEvent) {

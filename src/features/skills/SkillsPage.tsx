@@ -346,7 +346,7 @@ export function SkillsPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Skills" sub="Pick what you are good at. Offers match these." />
+      <PageHeader title="Skills" sub="Pick what you are good at. Offers match the skills from our list; your own ones help your supervisor." />
 
       {skills.isLoading ? (
         <div className="space-y-4">

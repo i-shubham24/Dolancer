@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { CalendarClock, ChevronDown, Info, Lock, ShieldCheck, X } from "lucide-react";
+import { CalendarClock, ChevronDown, Hourglass, Info, Lock, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/input";
 import { CategoryTile } from "@/components/app/ui";
 import { LineTexture } from "@/components/app/LineTexture";
 import { cn } from "@/lib/cn";
@@ -11,7 +12,7 @@ import { relativeDeadline } from "@/lib/datetime";
 import { taskTitle } from "@/lib/task-title";
 import { formatDayShort, formatTime } from "@/features/calendar/dates";
 import type { PoolOffer } from "@/types/domain";
-import { useClaimProject } from "./queries";
+import { useClaimProject, useDeclineOffer } from "./queries";
 
 /** The brief without its headline, which is already the drawer's title. */
 function briefParagraphs(brief: string | null): string[] {
@@ -41,8 +42,11 @@ export function ClaimDrawer({
 }) {
   const reduceMotion = useReducedMotion();
   const [confirming, setConfirming] = useState(false);
+  const [declining, setDeclining] = useState(false);
+  const [reason, setReason] = useState("");
   const [briefOpen, setBriefOpen] = useState(false);
   const accept = useClaimProject();
+  const decline = useDeclineOffer();
   // Keep the last offer on screen while the drawer slides away.
   const last = useRef<PoolOffer | null>(null);
   if (offer) last.current = offer;
@@ -50,14 +54,35 @@ export function ClaimDrawer({
 
   function close() {
     setConfirming(false);
+    setDeclining(false);
+    setReason("");
     setBriefOpen(false);
     onOpenChange(false);
   }
 
   async function handleAccept() {
     if (!shown) return;
-    const result = await accept.mutateAsync(shown.id);
-    if (result.ok || result.kind === "rejected") close();
+    try {
+      const result = await accept.mutateAsync({
+        id: shown.id,
+        offerId: shown.offerId,
+        source: shown.source,
+        termsVersion: shown.termsVersion,
+      });
+      if (result.ok || result.kind === "rejected") close();
+    } catch {
+      // The mutation's own error handler has already told the doer; keep the drawer open.
+    }
+  }
+
+  async function handleDecline() {
+    if (!shown?.offerId) return;
+    try {
+      const result = await decline.mutateAsync({ offerId: shown.offerId, reason });
+      if (result.ok || result.kind === "rejected") close();
+    } catch {
+      // The mutation's own error handler has already told the doer; keep the drawer open.
+    }
   }
 
   const due = shown?.deliveryAt ? new Date(shown.deliveryAt) : null;
@@ -110,7 +135,7 @@ export function ClaimDrawer({
                     <LineTexture className="pointer-events-none absolute inset-0 -z-10 h-full w-full text-white/[0.1]" />
                     <p className="text-xs font-bold text-white/80">You earn</p>
                     <p className="mt-1 text-[38px] font-extrabold leading-none tracking-[-0.04em] tabular-nums">{formatPaise(shown.payoutPaise)}</p>
-                    <p className="mt-1.5 text-xs font-semibold text-white/85">Fixed payout • 1% TDS under Sec 194C credited to PAN</p>
+                    <p className="mt-1.5 text-xs font-semibold text-white/85">Fixed payout, Section 194J TDS (10% over ₹30,000 threshold) credited to PAN</p>
                   </motion.div>
 
                   <motion.div
@@ -128,6 +153,22 @@ export function ClaimDrawer({
                     </div>
                     <span className="ml-auto rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-ink-2">{relativeDeadline(shown.deliveryAt)}</span>
                   </motion.div>
+
+                  {shown.offerExpiresAt ? (
+                    <p className="mt-3 flex items-center gap-2 text-xs font-bold text-warning-ink">
+                      <Hourglass className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      Offer ends {relativeDeadline(shown.offerExpiresAt) === "Overdue" ? "now" : `in ${relativeDeadline(shown.offerExpiresAt).replace(/ left$/, "")}`}. After that it goes to someone else.
+                    </p>
+                  ) : shown.source === "open_pool" ? (
+                    <p className="mt-3 text-xs font-semibold text-ink-muted">Open to every matching expert. The first to accept gets it.</p>
+                  ) : null}
+
+                  {shown.scopeNote ? (
+                    <div className="mt-5 rounded-2xl bg-panel/60 p-4">
+                      <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Your part</p>
+                      <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-ink-2">{shown.scopeNote}</p>
+                    </div>
+                  ) : null}
 
                   <motion.div
                     initial={{ opacity: 0, y: 10 }}
@@ -179,22 +220,50 @@ export function ClaimDrawer({
                     <>
                       <p className="flex items-start gap-2 rounded-xl bg-info-bg px-3 py-2.5 text-xs font-bold text-info-ink">
                         <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}. The task will be added directly to your work.
+                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}, keep all details confidential, and transfer deliverable rights upon payout.
                       </p>
                       <div className="grid grid-cols-2 gap-2.5">
                         <Button variant="outline" onClick={() => setConfirming(false)} disabled={accept.isPending}>
                           Back
                         </Button>
                         <Button onClick={() => void handleAccept()} disabled={accept.isPending}>
-                          {accept.isPending ? "Accepting..." : "Accept & start task"}
+                          {accept.isPending ? "Accepting..." : "Accept task"}
+                        </Button>
+                      </div>
+                    </>
+                  ) : declining ? (
+                    <>
+                      <label className="block text-xs font-bold text-ink-2" htmlFor="decline-reason">
+                        Why not? <span className="font-semibold text-ink-muted">Optional, only your supervisor sees it.</span>
+                      </label>
+                      <Textarea
+                        id="decline-reason"
+                        rows={2}
+                        maxLength={500}
+                        value={reason}
+                        onChange={(event) => setReason(event.target.value)}
+                        placeholder="For example: the deadline is too tight for me this week."
+                      />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <Button variant="outline" onClick={() => setDeclining(false)} disabled={decline.isPending}>
+                          Back
+                        </Button>
+                        <Button variant="outline" onClick={() => void handleDecline()} disabled={decline.isPending}>
+                          {decline.isPending ? "Declining..." : "Decline offer"}
                         </Button>
                       </div>
                     </>
                   ) : (
                     <div className="grid grid-cols-2 gap-2.5">
-                      <Button variant="outline" onClick={close}>
-                        Not now
-                      </Button>
+                      {shown.offerId ? (
+                        <Button variant="outline" onClick={() => setDeclining(true)}>
+                          Decline
+                        </Button>
+                      ) : (
+                        <Button variant="outline" onClick={close}>
+                          Not now
+                        </Button>
+                      )}
                       <Button onClick={() => setConfirming(true)}>Accept offer</Button>
                     </div>
                   )}

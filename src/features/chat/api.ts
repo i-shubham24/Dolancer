@@ -1,25 +1,40 @@
-import { supabase } from "@/lib/supabase";
-import { selectColumns } from "@/lib/select";
-import { BUCKETS } from "@/lib/constants";
+import { ApiError, api } from "@/lib/api-client";
 import { DEMO_USER_ID, demo, demoId, demoRespond, demoThreadId, isDemo } from "@/lib/demo-data";
 import { fetchProjects } from "@/features/work/api";
 import { taskTitle } from "@/lib/task-title";
-import type { MessageRow, ProjectStatus } from "@/types/database";
+import type { ProjectStatus } from "@/types/database";
+
+export type BackendMessageStatus = "sent" | "in_review" | "blocked" | "sending" | "removed";
+
+export interface ChatAttachment {
+  id: string;
+  messageId: string | null;
+  projectId?: string;
+  filename: string;
+  mimeType: string | null;
+  sizeBytes: number | null;
+  createdAt: string;
+}
 
 export interface ChatMessage {
   id: string;
   authorId: string;
   body: string;
   createdAt: string;
-  /** An offer the supervisor shared in the message, shown as a card under it. */
   offerId?: string | null;
+  senderLabel?: string | null;
+  status?: BackendMessageStatus;
+  /** UI state normalized from status ("delivered" | "held" | "removed"). */
+  state?: "delivered" | "approved" | "held" | "removed";
+  heldReason?: "contact_details" | "identity_reveal" | string | null;
+  attachments?: ChatAttachment[];
 }
 
-/**
- * One conversation in the inbox. "project" is the supervisor thread on a task the
- * doer holds or held; "invite" is a supervisor reaching out about new work before
- * the doer has accepted anything.
- */
+export interface SendResult {
+  state: "delivered" | "held";
+  heldReason?: "contact_details" | "identity_reveal" | string | null;
+}
+
 export interface InboxThread {
   id: string;
   kind: "project" | "invite";
@@ -33,25 +48,76 @@ export interface InboxThread {
   updatedAt: string;
 }
 
-export interface ChatAttachment {
+interface AttachmentDto {
   id: string;
-  messageId: string | null;
-  bucket: string;
-  objectPath: string;
-  filename: string;
-  mimeType: string | null;
-  sizeBytes: number | null;
+  messageId?: string | null;
+  fileName?: string;
+  filename?: string;
+  fileType?: string | null;
+  mimeType?: string | null;
+  fileSize?: number | null;
+  sizeBytes?: number | null;
+  createdAt?: string;
+}
+
+interface InternalMessageDto {
+  id: string;
+  authorId?: string;
+  senderId?: string;
+  body: string;
   createdAt: string;
+  offerId?: string | null;
+  senderLabel?: string | null;
+  senderRole?: string | null;
+  status?: BackendMessageStatus;
+  state?: ChatMessage["state"];
+  heldReason?: ChatMessage["heldReason"];
+  attachments?: AttachmentDto[];
+}
+
+function normalizeState(dto: InternalMessageDto): ChatMessage["state"] {
+  if (dto.state) return dto.state;
+  switch (dto.status) {
+    case "in_review":
+      return "held";
+    case "blocked":
+    case "removed":
+      return "removed";
+    default:
+      return "delivered";
+  }
+}
+
+function mapAttachment(projectId: string, messageId: string | null, dto: AttachmentDto): ChatAttachment {
+  return {
+    id: dto.id,
+    messageId: dto.messageId ?? messageId,
+    projectId,
+    filename: dto.fileName ?? dto.filename ?? "Attachment",
+    mimeType: dto.fileType ?? dto.mimeType ?? null,
+    sizeBytes: dto.fileSize ?? dto.sizeBytes ?? null,
+    createdAt: dto.createdAt ?? new Date().toISOString(),
+  };
+}
+
+function mapMessage(projectId: string, dto: InternalMessageDto): ChatMessage {
+  return {
+    id: dto.id,
+    authorId: dto.authorId ?? dto.senderId ?? "",
+    body: dto.body,
+    createdAt: dto.createdAt,
+    offerId: dto.offerId ?? null,
+    senderLabel: dto.senderLabel ?? (dto.senderRole === "supervisor" ? "Supervisor" : null),
+    status: dto.status,
+    state: normalizeState(dto),
+    heldReason: dto.heldReason ?? null,
+    attachments: (dto.attachments ?? []).map((att) => mapAttachment(projectId, dto.id, att)),
+  };
 }
 
 /**
- * Find this project's supervisor_doer thread.
- *
- * There are exactly two threads per project, created atomically when the project
- * is. The doer is a participant of this one only; the user_supervisor thread is
- * unreadable to them, and RLS returns zero rows rather than an error if they ask.
- * That is the whole anonymity model: the separation is physical, so there is no
- * filter here to forget.
+ * Resolve/verify this project's internal supervisor-doer chat (`GET /api/v1/projects/:id/chat`).
+ * Returns the projectId used as the conversation key on NestJS & Socket.IO `/chat`.
  */
 export async function fetchThreadId(projectId: string): Promise<string | null> {
   if (isDemo()) {
@@ -60,138 +126,95 @@ export async function fetchThreadId(projectId: string): Promise<string | null> {
     );
   }
 
-  const { data, error } = await supabase
-    .from("threads")
-    .select(selectColumns("id"))
-    .match({ project_id: projectId, kind: "supervisor_doer" })
-    .limit(1);
-  if (error) throw new Error(error.message);
-  return (data as unknown as { id: string }[] | null)?.[0]?.id ?? null;
+  try {
+    await api.get(`/projects/${encodeURIComponent(projectId)}/chat`);
+    return projectId;
+  } catch (cause) {
+    if (cause instanceof ApiError && cause.status === 404) return null;
+    throw cause;
+  }
 }
 
-export async function fetchMessages(threadId: string): Promise<ChatMessage[]> {
-  if (isDemo()) return demoRespond(() => demo.messages[threadId] ?? []);
+export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
+  if (isDemo()) return demoRespond(() => demo.messages[projectId] ?? []);
 
-  // Newest first with a limit, then reversed, so a long thread loads its tail
-  // rather than its head.
-  const { data, error } = await supabase
-    .from("messages")
-    .select(selectColumns("id", "author_id", "body", "created_at"))
-    .eq("thread_id", threadId)
-    .order("created_at", { ascending: false })
-    .limit(100);
-  if (error) throw new Error(error.message);
-
-  return ((data as unknown as MessageRow[] | null) ?? [])
-    .map((row) => ({
-      id: row.id,
-      authorId: row.author_id,
-      body: row.body,
-      createdAt: row.created_at,
-    }))
-    .reverse();
+  const res = await api.get<{ items?: InternalMessageDto[]; messages?: InternalMessageDto[] } | InternalMessageDto[]>(
+    `/projects/${encodeURIComponent(projectId)}/internal-messages`,
+  );
+  const rows = Array.isArray(res) ? res : (res?.items ?? res?.messages ?? []);
+  return rows
+    .map((dto) => mapMessage(projectId, dto))
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
-export async function sendMessage(threadId: string, body: string): Promise<void> {
+export async function sendMessage(
+  projectId: string,
+  body: string,
+  attachmentIds?: string[],
+): Promise<SendResult> {
   if (isDemo()) {
-    return demoRespond(() => {
-      (demo.messages[threadId] ??= []).push({
+    return demoRespond((): SendResult => {
+      (demo.messages[projectId] ??= []).push({
         id: demoId("message"),
         authorId: DEMO_USER_ID,
         body: body.trim(),
         createdAt: new Date().toISOString(),
       });
+      return { state: "delivered" };
     });
   }
 
-  const { data: userData } = await supabase.auth.getUser();
-  const authorId = userData.user?.id;
-  if (!authorId) throw new Error("Not signed in");
+  const dto = await api.post<InternalMessageDto>(
+    `/projects/${encodeURIComponent(projectId)}/internal-messages`,
+    {
+      body: body.trim(),
+      clientMessageId: crypto.randomUUID(),
+      ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
+    },
+  );
 
-  // The insert policy requires author_id = auth.uid() and that the caller can read
-  // the thread, so a participant can only ever post as themselves.
-  const { error } = await supabase
-    .from("messages")
-    .insert({ thread_id: threadId, author_id: authorId, body: body.trim() });
-  if (error) throw new Error(error.message);
+  const isHeld = dto?.status === "in_review" || dto?.state === "held" || dto?.status === "blocked";
+  return isHeld
+    ? { state: "held", heldReason: dto?.heldReason ?? null }
+    : { state: "delivered" };
 }
 
-export async function fetchAttachments(threadId: string): Promise<ChatAttachment[]> {
-  if (isDemo()) return demoRespond(() => demo.attachments[threadId] ?? []);
+export async function uploadChatAttachment(
+  projectId: string,
+  file: File,
+): Promise<{ id: string; fileName: string; fileType: string; fileSize: number }> {
+  if (isDemo()) {
+    throw new Error("File uploads are disabled in demo mode.");
+  }
 
-  const { data, error } = await supabase
-    .from("attachments")
-    .select(
-      selectColumns(
-        "id",
-        "message_id",
-        "bucket",
-        "object_path",
-        "filename",
-        "mime_type",
-        "size_bytes",
-        "created_at",
-      ),
-    )
-    .eq("thread_id", threadId)
-    .order("created_at", { ascending: true })
-    .limit(100);
-  if (error) throw new Error(error.message);
-
-  return (
-    (data as unknown as {
-      id: string;
-      message_id: string | null;
-      bucket: string;
-      object_path: string;
-      filename: string;
-      mime_type: string | null;
-      size_bytes: number | null;
-      created_at: string;
-    }[] | null) ?? []
-  ).map((row) => ({
-    id: row.id,
-    messageId: row.message_id,
-    bucket: row.bucket,
-    objectPath: row.object_path,
-    filename: row.filename,
-    mimeType: row.mime_type,
-    sizeBytes: row.size_bytes,
-    createdAt: row.created_at,
-  }));
+  const form = new FormData();
+  form.append("file", file);
+  return api.upload<{ id: string; fileName: string; fileType: string; fileSize: number }>(
+    `/projects/${encodeURIComponent(projectId)}/chat/attachments`,
+    form,
+  );
 }
 
-const READABLE_BUCKETS = new Set<string>([BUCKETS.chat, BUCKETS.deliverables]);
+export async function fetchAttachments(projectId: string): Promise<ChatAttachment[]> {
+  if (isDemo()) return demoRespond(() => demo.attachments[projectId] ?? []);
+  const messages = await fetchMessages(projectId);
+  return messages.flatMap((msg) => msg.attachments ?? []);
+}
 
 /**
- * Mint a short-lived signed URL.
- *
- * Storage RLS is the real gate: the SELECT policy joins the object path back to its
- * thread and applies the same predicate the tables use, so a path belonging to
- * someone else's thread simply fails. The bucket allowlist here is defence in depth,
- * to stop a malformed row pointing this at kyc-docs.
- *
- * These URLs are bearer tokens until they expire, so the window is deliberately
- * short and they are never persisted.
+ * Downloads a protected StreamableFile behind JwtAuthGuard using Authorization: Bearer
+ * and returns a short-lived Blob URL.
  */
-export async function signedUrlFor(bucket: string, objectPath: string): Promise<string> {
-  // The demo lists attachments but has no stored files behind them.
+export async function fetchAttachmentBlobUrl(projectId: string, attachmentId: string): Promise<string> {
   if (isDemo()) throw new Error("Files cannot be opened in the demo.");
-  if (!READABLE_BUCKETS.has(bucket)) throw new Error("That file is not available here.");
-
-  const { data, error } = await supabase.storage.from(bucket).createSignedUrl(objectPath, 60);
-  if (error) throw new Error(error.message);
-  if (!data?.signedUrl) throw new Error("Could not open that file.");
-  return data.signedUrl;
+  const blob = await api.blob(
+    `/projects/${encodeURIComponent(projectId)}/chat/attachments/${encodeURIComponent(attachmentId)}`,
+  );
+  return URL.createObjectURL(blob);
 }
 
 /**
  * Every conversation the doer has, newest activity first.
- *
- * Project threads are the same supervisor_doer threads the task page shows, so a
- * reply in either place lands in both. Invites need a thread type the server does
- * not have yet (a supervisor writing before a task is accepted), so outside the
- * demo that list is empty until it does.
  */
 export async function fetchInbox(): Promise<InboxThread[]> {
   if (isDemo()) {
@@ -239,55 +262,30 @@ export async function fetchInbox(): Promise<InboxThread[]> {
   const projects = [...active, ...closed];
   if (projects.length === 0) return [];
 
-  const threads = await supabase
-    .from("threads")
-    .select(selectColumns("id", "project_id"))
-    .eq("kind", "supervisor_doer")
-    .in(
-      "project_id",
-      projects.map((project) => project.id),
-    )
-    .limit(200);
-  if (threads.error) throw new Error(threads.error.message);
-  const rows = (threads.data as unknown as { id: string; project_id: string }[] | null) ?? [];
-  if (rows.length === 0) return [];
+  const chats = await Promise.all(
+    projects.map(async (project) => {
+      try {
+        const messages = await fetchMessages(project.id);
+        const last = messages[messages.length - 1] ?? null;
+        return { project, last };
+      } catch {
+        return { project, last: null };
+      }
+    }),
+  );
 
-  const recent = await supabase
-    .from("messages")
-    .select(selectColumns("id", "thread_id", "author_id", "body", "created_at"))
-    .in(
-      "thread_id",
-      rows.map((row) => row.id),
-    )
-    .order("created_at", { ascending: false })
-    .limit(400);
-  if (recent.error) throw new Error(recent.error.message);
-
-  const latest = new Map<string, ChatMessage>();
-  for (const row of (recent.data as unknown as (MessageRow & { thread_id: string })[] | null) ?? []) {
-    if (latest.has(row.thread_id)) continue;
-    latest.set(row.thread_id, { id: row.id, authorId: row.author_id, body: row.body, createdAt: row.created_at });
-  }
-
-  const byProject = new Map(projects.map((project) => [project.id, project]));
-  return rows
-    .flatMap((row) => {
-      const project = byProject.get(row.project_id);
-      if (!project) return [];
-      const last = latest.get(row.id) ?? null;
-      const thread: InboxThread = {
-        id: row.id,
-        kind: "project",
-        title: taskTitle(project),
-        category: project.category,
-        projectId: project.id,
-        offerId: null,
-        status: project.status,
-        workingDocUrl: project.workingDocUrl,
-        last,
-        updatedAt: last?.createdAt ?? project.updatedAt,
-      };
-      return [thread];
-    })
+  return chats
+    .map(({ project, last }): InboxThread => ({
+      id: project.id,
+      kind: "project",
+      title: taskTitle(project),
+      category: project.category,
+      projectId: project.id,
+      offerId: null,
+      status: project.status,
+      workingDocUrl: project.workingDocUrl,
+      last,
+      updatedAt: last?.createdAt ?? project.updatedAt,
+    }))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

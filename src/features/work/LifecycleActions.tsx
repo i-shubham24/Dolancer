@@ -16,7 +16,9 @@ import { useStartWork, useSubmitForReview, useSetProgress } from "./queries";
  */
 export function ProgressCard({ project }: { project: DoerProject }) {
   const gates = workbenchGates(project);
-  const [pct, setPct] = useState(project.progressPct);
+  const isRevision = (project.qcBounceCount > 0 || project.revisionCount > 0) && project.status === "in_progress";
+  const initialPct = isRevision && project.progressPct === 100 ? 75 : project.progressPct;
+  const [pct, setPct] = useState(initialPct);
   const start = useStartWork(project.id);
   const progress = useSetProgress(project.id);
   const review = project.status === "in_review" || project.status === "delivered";
@@ -37,7 +39,7 @@ export function ProgressCard({ project }: { project: DoerProject }) {
       <Gauge
         value={review || approved ? 100 : project.status === "in_progress" ? pct : project.progressPct}
         tone={approved ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"}
-        label={approved ? "Approved" : review ? "Sent for review" : "Done so far"}
+        label={approved ? "Approved" : review ? "Sent for review" : isRevision ? "Revision in progress" : "Done so far"}
         delay={0.35}
       />
 
@@ -67,20 +69,20 @@ export function ProgressCard({ project }: { project: DoerProject }) {
             variant="outline"
             className="w-full"
             disabled={!gates.canSetProgress || busy || pct === project.progressPct}
-            onClick={() => void progress.mutateAsync(pct)}
+            onClick={() => progress.mutate(pct)}
           >
             {progress.isPending ? "Saving..." : `Save ${pct}%`}
           </Button>
         </div>
       ) : gates.canStart ? (
-        <Button size="lg" className="w-full" onClick={() => void start.mutateAsync()} disabled={busy}>
+        <Button size="lg" className="w-full" onClick={() => start.mutate()} disabled={busy}>
           <Play className="h-4 w-4" aria-hidden="true" />
           {start.isPending ? "Starting..." : "Start work"}
         </Button>
       ) : project.status === "paid" && !gates.hasWorkingDoc ? (
         <p className="flex items-start gap-2 rounded-xl bg-warning-bg px-3 py-2.5 text-xs font-bold text-warning-ink">
           <Hourglass className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          You can start once the workspace link is added.
+          Your supervisor is setting up the company workspace. You can start work once the link appears.
         </p>
       ) : null}
     </motion.section>
@@ -143,6 +145,7 @@ function CheckRow({
  */
 export function SubmitCard({ project }: { project: DoerProject }) {
   const gates = workbenchGates(project);
+  const isRevision = project.qcBounceCount > 0 || project.revisionCount > 0;
   const [checked, setChecked] = useState(false);
   const submit = useSubmitForReview(project.id);
   const review = project.status === "in_review" || project.status === "delivered";
@@ -176,20 +179,34 @@ export function SubmitCard({ project }: { project: DoerProject }) {
     );
   }
   if (project.status !== "in_progress") return null;
+  if (project.partSubmittedAt) {
+    return (
+      <StatusCard
+        tone="review"
+        title="Your part is in"
+        body="Other experts are still finishing their parts. Your supervisor checks everything together."
+        checks={["Working link in", "Your part submitted"]}
+      />
+    );
+  }
 
   return (
     <motion.section ref={formRef} id="submit" variants={cardMotion} className={cn(CARD, "gap-3")} aria-labelledby="submit-title">
       <h2 id="submit-title" className="text-[15px] font-extrabold tracking-[-0.02em]">
-        Before you submit
+        {isRevision ? "Before you submit revision" : "Before you submit"}
       </h2>
       <ul className="space-y-2">
         <CheckRow done={gates.hasWorkingDoc} label={gates.hasWorkingDoc ? "Working link is in" : "Working link still missing"} />
         <CheckRow done label={`Progress saved at ${project.progressPct}%`} />
-        <CheckRow done={checked} label="I checked my work against the brief" onToggle={() => setChecked((value) => !value)} />
+        <CheckRow
+          done={checked}
+          label={isRevision ? "I applied the requested revisions" : "I checked my work against the brief"}
+          onToggle={() => setChecked((value) => !value)}
+        />
       </ul>
-      <Button size="lg" className="w-full" disabled={!gates.canSubmit || !checked || submit.isPending} onClick={() => void submit.mutateAsync()}>
+      <Button size="lg" className="w-full" disabled={!gates.canSubmit || !checked || submit.isPending} onClick={() => submit.mutate()}>
         <Send className="h-4 w-4" aria-hidden="true" />
-        {submit.isPending ? "Submitting..." : "Submit for review"}
+        {submit.isPending ? "Submitting..." : isRevision ? "Submit Revision" : "Submit for review"}
       </Button>
       {gates.blockedReason ? (
         <p className="flex items-start gap-1.5 text-[11.5px] font-semibold leading-snug text-warning-ink">

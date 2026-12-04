@@ -1,50 +1,71 @@
-import { supabase } from "@/lib/supabase";
-import { callBooleanRpc, type RpcResult } from "@/lib/rpc";
-import { selectColumns, pageLimit, cursorPage } from "@/lib/select";
+import { ApiError, api, type RpcResult } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
 import { demoClaim, demoPoolView, demoRespond, isDemo } from "@/lib/demo-data";
-import type { DoerPoolRow } from "@/types/database";
+import type { ProjectStatus } from "@/types/database";
 import type { PoolOffer } from "@/types/domain";
-
-const POOL_COLUMNS = selectColumns(
-  "id",
-  "category",
-  "status",
-  "doer_payout_paise",
-  "delivery_at",
-  "created_at",
-  "doer_brief",
-);
 
 export type PoolSort = "newest" | "payout" | "deadline";
 
 const PAGE_SIZE = 20;
 
 const CLAIM_REJECTED = "This offer is no longer available. Ask your supervisor if you need clarification.";
+const AT_CAPACITY_MESSAGE = "At maximum project capacity (3/3).";
+const DECLINE_REJECTED = "This offer has already ended, so there is nothing to decline.";
 
-/** The demo assigned-offer list in the requested order. It is small, so it is always one page. */
-function sortDemoOffers(offers: PoolOffer[], sort: PoolSort): PoolOffer[] {
-  if (sort === "payout") return offers.sort((a, b) => b.payoutPaise - a.payoutPaise);
+interface OfferOrPoolDto {
+  id: string;
+  projectId?: string;
+  listingId?: string;
+  offerId?: string | null;
+  category?: string;
+  discipline?: string;
+  status?: ProjectStatus;
+  payoutInrMinor?: number | string | null;
+  doerPayoutPaise?: number | string | null;
+  payoutPaise?: number | string | null;
+  deadlineAt?: string | null;
+  deliveryAt?: string | null;
+  createdAt: string;
+  doerBrief?: string | null;
+  brief?: string | null;
+  expiresAt?: string | null;
+  offerExpiresAt?: string | null;
+  scopeNote?: string | null;
+  termsVersion?: string | null;
+  source?: "offer" | "open_pool";
+}
+
+function mapOfferDto(row: OfferOrPoolDto, defaultSource: "offer" | "open_pool"): PoolOffer {
+  const payout = row.payoutInrMinor ?? row.doerPayoutPaise ?? row.payoutPaise ?? 0;
+  return {
+    id: row.projectId ?? row.id,
+    category: row.category ?? row.discipline ?? "General",
+    status: row.status ?? "paid",
+    payoutPaise: toPaise(payout),
+    deliveryAt: row.deadlineAt ?? row.deliveryAt ?? null,
+    createdAt: row.createdAt,
+    brief: row.doerBrief ?? row.brief ?? null,
+    offerId: defaultSource === "offer" ? (row.offerId ?? row.id) : (row.offerId ?? null),
+    offerExpiresAt: row.expiresAt ?? row.offerExpiresAt ?? null,
+    scopeNote: row.scopeNote ?? null,
+    source: row.source ?? defaultSource,
+    termsVersion: row.termsVersion ?? "v1.0",
+  };
+}
+
+function sortOffers(offers: PoolOffer[], sort: PoolSort): PoolOffer[] {
+  const copy = [...offers];
+  if (sort === "payout") return copy.sort((a, b) => b.payoutPaise - a.payoutPaise);
   if (sort === "deadline") {
-    // Offers without a deadline sink, matching nullsFirst: false below.
     const due = (offer: PoolOffer) => offer.deliveryAt ?? "9999";
-    return offers.sort((a, b) => due(a).localeCompare(due(b)));
+    return copy.sort((a, b) => due(a).localeCompare(due(b)));
   }
-  return offers;
+  return copy.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 /**
- * Read private assigned offers.
- *
- * The view does the gatekeeping, not this query. The assigned-offer view already requires
- * profiles.available, a doer_skills category match against the project, and (for a
- * doer below L2) that the head-start window from claim_pool_config has elapsed. So
- * an empty result is a legitimate state with several possible causes, not an error,
- * and the empty states in the UI have to distinguish them.
- *
- * Note what is absent: no client price, no client identity, no supervisor identity.
- * There is nothing more to ask this view for, which is what makes the anonymity
- * guarantee structural rather than a matter of discipline.
+ * Combines direct supervisor-sent offers (`GET /api/v1/doer/offers`) and open-pool
+ * listings (`GET /api/v1/doer/pool`), keeping the anonymity boundary structural.
  */
 export async function fetchPool(input: {
   cursor?: string | null;
@@ -53,52 +74,53 @@ export async function fetchPool(input: {
   const sort = input.sort ?? "newest";
 
   if (isDemo()) {
-    return demoRespond(() => ({ items: sortDemoOffers(demoPoolView(), sort), nextCursor: null }));
+    return demoRespond(() => ({ items: sortOffers(demoPoolView(), sort), nextCursor: null }));
   }
 
-  let query = supabase.from("doer_pool").select(POOL_COLUMNS).limit(pageLimit(PAGE_SIZE));
+  const query = new URLSearchParams();
+  query.set("sort", sort);
+  if (input.cursor) query.set("cursor", input.cursor);
+  const qs = query.toString() ? `?${query.toString()}` : "";
 
-  // Only the created_at ordering supports the keyset cursor. The other sorts are a
-  // single page, which is honest for a pool that is rarely deep.
-  if (sort === "newest") {
-    query = query.order("created_at", { ascending: false });
-    if (input.cursor) query = query.lt("created_at", input.cursor);
-  } else if (sort === "payout") {
-    query = query.order("doer_payout_paise", { ascending: false });
-  } else {
-    query = query.order("delivery_at", { ascending: true, nullsFirst: false });
-  }
+  const [directRes, poolRes] = await Promise.all([
+    api.get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
+    api.get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/pool${qs}`),
+  ]);
 
-  const { data, error } = await query;
-  if (error) throw new Error(error.message);
+  const directList = Array.isArray(directRes) ? directRes : (directRes?.items ?? []);
+  const poolList = Array.isArray(poolRes) ? poolRes : (poolRes?.items ?? []);
 
-  const rows = ((data as unknown as DoerPoolRow[] | null) ?? []).map(
-    (row): PoolOffer => ({
-      id: row.id,
-      category: row.category,
-      status: row.status,
-      payoutPaise: toPaise(row.doer_payout_paise),
-      deliveryAt: row.delivery_at,
-      createdAt: row.created_at,
-      brief: row.doer_brief,
-    }),
-  );
+  const directOffers = directList.map((row) => mapOfferDto(row, "offer"));
+  const directIds = new Set(directOffers.map((item) => item.id));
+  const openPoolOffers = poolList
+    .map((row) => mapOfferDto(row, "open_pool"))
+    .filter((item) => !directIds.has(item.id));
 
-  if (sort !== "newest") return { items: rows.slice(0, PAGE_SIZE), nextCursor: null };
-  return cursorPage(rows, PAGE_SIZE, (row) => row.createdAt);
+  const sorted = sortOffers([...directOffers, ...openPoolOffers], sort);
+  return {
+    items: sorted.slice(0, PAGE_SIZE),
+    nextCursor: null,
+  };
 }
 
+export type ClaimTarget =
+  | string
+  | {
+      id: string;
+      offerId?: string | null;
+      source?: "offer" | "open_pool";
+      termsVersion?: string | null;
+    };
+
 /**
- * Accept an assigned project offer.
- *
- * The RPC returns false when the update matched nothing, which means the offer was
- * withdrawn or an eligibility gate failed. That is not an error and gets its own
- * message. A thrown error is different: the RPC raises for suspension, unapproved
- * KYC, and incomplete training, and those messages are worth surfacing as they are.
- *
- * The parameter is p_id. Not p_project_id.
+ * Accept a direct offer (`POST /api/v1/doer/offers/:id/accept`) or claim from the open
+ * pool (`POST /api/v1/doer/pool/:listingId/claim`). Enforces the 3-project cap (422 AT_CAPACITY).
  */
-export async function claimProject(projectId: string): Promise<RpcResult<true>> {
+export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>> {
+  const projectId = typeof target === "string" ? target : target.id;
+  const offerId = typeof target === "string" ? null : (target.offerId ?? null);
+  const termsVersion = typeof target === "string" ? "v1.0" : (target.termsVersion ?? "v1.0");
+
   if (isDemo()) {
     return demoRespond(
       (): RpcResult<true> =>
@@ -107,5 +129,54 @@ export async function claimProject(projectId: string): Promise<RpcResult<true>> 
           : { ok: false, kind: "rejected", message: CLAIM_REJECTED },
     );
   }
-  return callBooleanRpc("claim_project_as_doer", { p_id: projectId }, CLAIM_REJECTED);
+
+  try {
+    if (offerId) {
+      await api.post(`/doer/offers/${encodeURIComponent(offerId)}/accept`, {
+        acceptIpAndConfidentiality: true,
+        termsVersion,
+      });
+    } else {
+      await api.post(`/doer/pool/${encodeURIComponent(projectId)}/claim`, {});
+    }
+    return { ok: true, data: true };
+  } catch (cause) {
+    if (cause instanceof ApiError) {
+      if (cause.status === 422 || cause.code === "AT_CAPACITY" || cause.message.includes("AT_CAPACITY")) {
+        return { ok: false, kind: "rejected", message: AT_CAPACITY_MESSAGE };
+      }
+      if (cause.status === 404 || cause.status === 409 || cause.status === 410) {
+        return { ok: false, kind: "rejected", message: CLAIM_REJECTED };
+      }
+      return { ok: false, kind: "error", message: cause.message };
+    }
+    return { ok: false, kind: "error", message: cause instanceof Error ? cause.message : CLAIM_REJECTED };
+  }
+}
+
+/**
+ * Decline a direct offer (`POST /api/v1/doer/offers/:id/decline`).
+ */
+export async function declineOffer(input: { offerId: string; reason?: string }): Promise<RpcResult<true>> {
+  if (isDemo()) {
+    return demoRespond((): RpcResult<true> => ({ ok: false, kind: "rejected", message: "Declining is not available in the demo." }));
+  }
+
+  try {
+    const reason = input.reason?.trim();
+    await api.post(
+      `/doer/offers/${encodeURIComponent(input.offerId)}/decline`,
+      reason ? { reason } : {},
+    );
+    return { ok: true, data: true };
+  } catch (cause) {
+    if (cause instanceof ApiError && (cause.status === 404 || cause.status === 409 || cause.status === 410)) {
+      return { ok: false, kind: "rejected", message: DECLINE_REJECTED };
+    }
+    return {
+      ok: false,
+      kind: "error",
+      message: cause instanceof Error ? cause.message : DECLINE_REJECTED,
+    };
+  }
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Link } from "react-router-dom";
@@ -8,22 +8,19 @@ import {
   Bell,
   Check,
   ChevronRight,
+  ExternalLink,
+  FolderPlus,
   Gift,
-  GraduationCap,
   LifeBuoy,
-  PencilRuler,
-  Send,
-  ShieldCheck,
   Star,
   Shield,
   Smartphone,
   KeyRound,
+  Trash2,
   Wallet,
 } from "lucide-react";
-import { supabase } from "@/lib/supabase";
+import { api } from "@/lib/api-client";
 import { demo, demoId, demoRespond, isDemo } from "@/lib/demo-data";
-import { callRowRpc, unwrap } from "@/lib/rpc";
-import { selectColumns } from "@/lib/select";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/providers/AuthProvider";
 import { CARD, cardMotion } from "@/components/app/card-styles";
@@ -37,102 +34,135 @@ import { useNotifications } from "@/features/notifications/api";
 import { preloadRoute } from "@/lib/preload";
 import { toUserError } from "@/lib/user-error";
 import { enrollMfaTotp, verifyMfaChallenge, unenrollMfa, listMfaFactors, updateProfileBasics } from "@/features/auth/api";
-import { profileBasicsSchema, applicationBioSchema, validateOrThrow } from "@/lib/validations";
-import type { DoerApplicationRow, RatingSummaryRow } from "@/types/database";
+import { useSetupSteps } from "@/features/home/steps";
+import { profileBasicsSchema, safeHttpsUrlSchema, validateOrThrow } from "@/lib/validations";
 import { cleanName, cleanPhone, cleanText } from "@/lib/input-safety";
+import type { PortfolioItem } from "@/types/domain";
+
+interface LevelApiDto {
+  level?: string;
+  averageRating?: number | null;
+  ratingAvg?: number | null;
+  ratingCount?: number;
+  completedProjects?: number;
+  portfolio?: PortfolioItem[];
+}
 
 /**
- * my_rating_summary returns the level the DATABASE computes, and we render exactly
- * that. rating_level() has two tiers (L1, and L2 at an average of 4.7 across at
- * least 15 ratings) and drives the claim head-start. It does not match the three
- * tiers described in the PRD, so no third tier is invented here; the discrepancy is
- * on the backend handoff list for someone to settle.
+ * 3-tier PRD level ladder (`GET /api/v1/doer/level`):
+ * - Level 1: Entry tier
+ * - Level 2: 10 completed projects/reviews & 4.0 average rating
+ * - Level 3: 30 completed projects/reviews & 4.0 average rating
  */
-async function fetchRating(): Promise<{ average: number | null; count: number; level: string }> {
-  if (isDemo()) return demoRespond(() => demo.rating);
+async function fetchLevel(): Promise<{
+  average: number | null;
+  count: number;
+  level: string;
+  portfolio: PortfolioItem[];
+}> {
+  if (isDemo()) {
+    return demoRespond(() => ({
+      ...demo.rating,
+      portfolio: demo.portfolio,
+    }));
+  }
 
-  const row = unwrap(await callRowRpc<RatingSummaryRow>("my_rating_summary"));
-  const average = row?.avg_score == null ? null : Number(row.avg_score);
+  const data = await api.get<LevelApiDto>("/doer/level");
+  const rawAvg = data?.averageRating ?? data?.ratingAvg ?? null;
+  const average = rawAvg == null ? null : Number(rawAvg);
   return {
-    average: average && Number.isFinite(average) ? average : null,
-    count: Number(row?.rating_count ?? 0),
-    level: row?.level ?? "L1",
+    average: average !== null && Number.isFinite(average) ? average : null,
+    count: Number(data?.ratingCount ?? data?.completedProjects ?? 0),
+    level: data?.level ?? "L1",
+    portfolio: data?.portfolio ?? [],
   };
 }
 
-async function fetchApplication(): Promise<DoerApplicationRow | null> {
-  if (isDemo()) return demoRespond(() => demo.application);
-
-  const { data, error } = await supabase
-    .from("doer_applications")
-    .select(selectColumns("id", "bio", "status", "created_at"))
-    .limit(1);
-  if (error) throw new Error(error.message);
-  return (data as unknown as DoerApplicationRow[] | null)?.[0] ?? null;
-}
-
-async function submitApplication(bio: string): Promise<void> {
+async function addPortfolioItem(input: {
+  title: string;
+  category: string;
+  url: string | null;
+  description?: string;
+}): Promise<PortfolioItem> {
   if (isDemo()) {
     return demoRespond(() => {
-      demo.application = {
-        id: demoId("application"),
-        bio: bio.trim(),
-        status: "pending",
-        created_at: new Date().toISOString(),
+      const item: PortfolioItem = {
+        id: demoId("port"),
+        title: input.title,
+        category: input.category,
+        url: input.url,
+        description: input.description,
+        createdAt: new Date().toISOString(),
       };
+      demo.portfolio.unshift(item);
+      return item;
     });
   }
 
-  const { data: userData } = await supabase.auth.getUser();
-  const id = userData.user?.id;
-  if (!id) throw new Error("Not signed in");
-  const { error } = await supabase
-    .from("doer_applications")
-    .insert({ applicant_id: id, bio: bio.trim() });
-  if (error) throw new Error(error.message);
+  return api.post<PortfolioItem>("/doer/portfolio", input);
 }
 
-const APPLICATION_COPY: Record<string, { tone: string; title: string; body: string }> = {
-  pending: {
-    tone: "bg-warning-bg text-warning-ink",
-    title: "Application under review",
-    body: "Someone is reading it. You keep full access to the app meanwhile, and we will let you know.",
-  },
-  approved: {
-    tone: "bg-success-bg text-success-ink",
-    title: "Application approved",
-    body: "You are in. Finish the remaining setup steps to start receiving offers.",
-  },
-  rejected: {
-    tone: "bg-danger-bg text-danger-ink",
-    title: "Not approved this time",
-    body: "We could not take your application forward. Support can tell you more.",
-  },
-};
+async function removePortfolioItem(id: string): Promise<void> {
+  if (isDemo()) {
+    return demoRespond(() => {
+      demo.portfolio = demo.portfolio.filter((item) => item.id !== id);
+    });
+  }
+
+  await api.delete(`/doer/portfolio/${encodeURIComponent(id)}`);
+}
+
+const L2_REVIEWS = 10;
+const L3_REVIEWS = 30;
+const TARGET_AVERAGE = 4.0;
+
+function levelName(level: string | undefined): string {
+  if (level === "L3") return "Level 3";
+  if (level === "L2") return "Level 2";
+  return "Level 1";
+}
+
+/** Progress toward next tier on the 3-tier ladder (L1 -> L2 at 10 & 4.0 -> L3 at 30 & 4.0). */
+function levelProgress(data: { average: number | null; count: number; level: string } | undefined): number {
+  if (!data) return 0;
+  if (data.level === "L3") return 100;
+  const targetCount = data.level === "L2" ? L3_REVIEWS : L2_REVIEWS;
+  const byCount = Math.min(1, data.count / targetCount);
+  const byAverage = data.average == null ? 0 : Math.min(1, data.average / TARGET_AVERAGE);
+  return Math.round(Math.min(byCount, byAverage) * 100);
+}
 
 export function ProfilePage() {
-  const { user, role } = useAuth();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
   const profile = useProfile();
   const gate = useGateState();
 
-  const rating = useQuery({ queryKey: qk.rating(), queryFn: fetchRating });
-  const application = useQuery({ queryKey: qk.application(), queryFn: fetchApplication });
+  const level = useQuery({ queryKey: qk.rating(), queryFn: fetchLevel });
 
   const [fullName, setFullName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
-  const [bio, setBio] = useState("");
+  const [portTitle, setPortTitle] = useState("");
+  const [portCategory, setPortCategory] = useState("Writing & Content");
+  const [portUrl, setPortUrl] = useState("");
+  const [portDesc, setPortDesc] = useState("");
 
-  // Seed the form once the profile arrives, without clobbering an in-progress edit.
+  const seeded = useRef(false);
   useEffect(() => {
-    if (!profile.data) return;
+    if (!profile.data || seeded.current) return;
+    seeded.current = true;
     setFullName(profile.data.full_name ?? "");
     setWhatsapp(profile.data.whatsapp ?? "");
   }, [profile.data]);
 
+  const nameLocked = Boolean(gate.data?.kycDone);
+
   const save = useMutation({
     mutationFn: () => {
-      const parsed = validateOrThrow(profileBasicsSchema, { fullName: fullName.trim(), whatsapp: whatsapp.trim() || undefined });
+      const parsed = validateOrThrow(profileBasicsSchema, {
+        fullName: fullName.trim(),
+        whatsapp: whatsapp.trim() || undefined,
+      });
       return updateProfileBasics({ fullName: parsed.fullName, whatsapp: parsed.whatsapp || null });
     },
     onSuccess: () => {
@@ -142,40 +172,62 @@ export function ProfilePage() {
     onError: (error: Error) => toast.error(toUserError(error, "Could not save profile.")),
   });
 
-  const apply = useMutation({
+  const addPortfolio = useMutation({
     mutationFn: () => {
-      const parsed = validateOrThrow(applicationBioSchema, bio.trim());
-      return submitApplication(parsed);
+      const title = cleanText(portTitle, 120).trim();
+      if (title.length < 3) throw new Error("Add a short title (at least 3 characters).");
+      const trimmedUrl = portUrl.trim();
+      if (trimmedUrl) {
+        validateOrThrow(safeHttpsUrlSchema, trimmedUrl);
+      }
+      return addPortfolioItem({
+        title,
+        category: cleanText(portCategory, 60).trim() || "General",
+        url: trimmedUrl || null,
+        description: cleanText(portDesc, 400).trim() || undefined,
+      });
     },
     onSuccess: () => {
-      toast.success("Application sent.");
-      void queryClient.invalidateQueries({ queryKey: qk.application() });
-      void queryClient.invalidateQueries({ queryKey: qk.gate() });
+      toast.success("Portfolio sample added.");
+      setPortTitle("");
+      setPortUrl("");
+      setPortDesc("");
+      void queryClient.invalidateQueries({ queryKey: qk.rating() });
     },
-    onError: (error: Error) => toast.error(toUserError(error, "Could not send application.")),
+    onError: (error: Error) => toast.error(toUserError(error, "Could not add portfolio sample.")),
   });
 
-  const applicationStatus = application.data?.status;
-  const needsApplication = role !== "doer" && !application.data;
+  const deletePortfolio = useMutation({
+    mutationFn: removePortfolioItem,
+    onSuccess: () => {
+      toast.success("Removed.");
+      void queryClient.invalidateQueries({ queryKey: qk.rating() });
+    },
+    onError: (error: Error) => toast.error(toUserError(error, "Could not remove sample.")),
+  });
+
   const name = profile.data?.full_name?.trim() || user?.email || "Your account";
   const initial = (profile.data?.full_name?.trim()?.[0] ?? user?.email?.[0] ?? "D").toUpperCase();
-  const average = rating.data?.average ?? null;
+  const average = level.data?.average ?? null;
+  const portfolioItems = level.data?.portfolio ?? [];
 
-  const setup = gate.data
-    ? [
-        { id: "kyc", label: "Verified", done: gate.data.kycDone, to: "/verification", icon: ShieldCheck },
-        { id: "skills", label: "Skills picked", done: gate.data.skillsDone, to: "/skills", icon: PencilRuler },
-        { id: "training", label: "Training done", done: gate.data.trainingDone, to: "/training", icon: GraduationCap },
-      ]
-    : [];
+  const setupSteps = useSetupSteps();
+  const setup = setupSteps.loading
+    ? []
+    : setupSteps.steps.map((step) => ({
+        id: step.id,
+        label: step.title,
+        done: step.state === "done",
+        to: step.href,
+        icon: step.icon,
+      }));
   const setupDone = setup.filter((step) => step.done).length;
 
   return (
     <div>
-      <PageHeader title="Profile" sub="Your details and where you stand." />
+      <PageHeader title="Profile" sub="Your details, standing and portfolio." />
 
       <CardGrid className="lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        {/* Profile Overview */}
         <motion.section
           variants={cardMotion}
           className={cn(
@@ -203,20 +255,20 @@ export function ProfilePage() {
             <div className="flex items-center gap-6 border-t border-white/10 pt-3 sm:border-t-0 sm:pt-0">
               <div>
                 <p className="text-[11px] font-semibold text-white/60">Tier</p>
-                <p className="text-base font-extrabold text-white">Level {rating.data?.level ?? "L1"}</p>
+                <p className="text-base font-extrabold text-white">{level.isLoading ? "..." : levelName(level.data?.level)}</p>
               </div>
               <div className="h-7 w-px bg-white/15" />
               <div>
                 <p className="text-[11px] font-semibold text-white/60">Rating</p>
                 <p className="flex items-center gap-1 text-base font-extrabold text-white">
                   <Star className="h-3.5 w-3.5 fill-[var(--dl-card-yellow)] text-[var(--dl-card-yellow)]" />
-                  {average != null ? average.toFixed(1) : "5.0"}
+                  {level.isLoading ? "..." : average != null ? average.toFixed(1) : "New"}
                 </p>
               </div>
               <div className="h-7 w-px bg-white/15" />
               <div>
                 <p className="text-[11px] font-semibold text-white/60">Reviews</p>
-                <p className="text-base font-extrabold text-white">{rating.data?.count ?? 0}</p>
+                <p className="text-base font-extrabold text-white">{level.isLoading ? "..." : (level.data?.count ?? 0)}</p>
               </div>
             </div>
           </div>
@@ -224,42 +276,13 @@ export function ProfilePage() {
 
         <Shortcuts />
 
-        {needsApplication ? (
-          <motion.section variants={cardMotion} className={cn(CARD, "gap-3 lg:col-span-2")} aria-labelledby="apply">
-            <h2 id="apply" className="text-[15px] font-extrabold tracking-[-0.02em]">Apply to join</h2>
-            <p className="text-sm text-ink-2">Tell us what you do best. A couple of sentences is plenty.</p>
-            <Label htmlFor="bio" className="sr-only">
-              About your work
-            </Label>
-            <Textarea
-              id="bio"
-              rows={4}
-              value={bio}
-              maxLength={2000}
-              onChange={(event) => setBio(cleanText(event.target.value, 2000))}
-              placeholder="I have written technical docs for six years, mostly for developer tools..."
-            />
-            <Button className="w-full sm:w-auto sm:self-end" disabled={bio.trim().length < 20 || apply.isPending} onClick={() => apply.mutate()}>
-              <Send className="h-4 w-4" aria-hidden="true" />
-              {apply.isPending ? "Sending..." : "Send application"}
-            </Button>
-            {bio.trim().length < 20 ? <p className="text-xs text-ink-muted">At least 20 characters.</p> : null}
-          </motion.section>
-        ) : applicationStatus && role !== "doer" ? (
-          <motion.section variants={cardMotion} className={cn(CARD, "gap-1 lg:col-span-2", APPLICATION_COPY[applicationStatus]?.tone)}>
-            <h2 className="text-[15px] font-extrabold tracking-[-0.02em]">{APPLICATION_COPY[applicationStatus]?.title}</h2>
-            <p className="text-sm opacity-90">{APPLICATION_COPY[applicationStatus]?.body}</p>
-          </motion.section>
-        ) : null}
-
-        {/* Setup: three steps, a ring for how many are done, each one a link. */}
         <motion.section variants={cardMotion} className={cn(CARD, "gap-4")} aria-labelledby="setup">
           <div className="flex items-center gap-4">
-            <SetupRing done={setupDone} total={setup.length || 3} />
+            <SetupRing done={setupDone} total={setup.length || 4} />
             <div>
               <h2 id="setup" className="text-[15px] font-extrabold tracking-[-0.02em]">Your setup</h2>
               <p className="text-xs font-semibold text-ink-muted">
-                {setupDone === setup.length && setup.length > 0 ? "All done. Offers can reach you." : "Finish these to get offers."}
+                {gate.data?.unlocked ? "Verified and ready for offers." : "Complete verification and skills to receive offers."}
               </p>
             </div>
           </div>
@@ -290,53 +313,153 @@ export function ProfilePage() {
           </ul>
         </motion.section>
 
-        {/* Standing & Level Progression */}
-        <motion.section variants={cardMotion} className={cn(CARD, "justify-between")} aria-labelledby="standing">
+        {/* Standing and 3-tier PRD ladder: L1 -> L2 (10 & 4.0) -> L3 (30 & 4.0) */}
+        <motion.section variants={cardMotion} className={cn(CARD, "gap-4")} aria-labelledby="standing">
           <div className="flex items-center justify-between">
-            <h2 id="standing" className="text-[15px] font-extrabold tracking-[-0.02em]">Standing & Level</h2>
-            <span className="text-xs font-bold text-primary">Level {rating.data?.level ?? "L1"} Active</span>
+            <h2 id="standing" className="text-[15px] font-extrabold tracking-[-0.02em]">Standing &amp; level</h2>
+            <span className="text-xs font-bold text-primary">{levelName(level.data?.level)}</span>
           </div>
 
-          <div className="mt-auto space-y-4 pt-6">
-            {/* Rating Hero */}
+          <div className="space-y-4 pt-1">
             <div className="flex items-center gap-4">
-              <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-panel text-2xl font-black text-ink shadow-xs">
-                {average != null ? average.toFixed(1) : "5.0"}
+              <div
+                className={cn(
+                  "flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-panel font-black text-ink shadow-xs",
+                  average != null ? "text-2xl" : "text-sm",
+                )}
+              >
+                {average != null ? average.toFixed(1) : "New"}
               </div>
               <div>
-                <Stars value={average ?? 5.0} />
+                <Stars value={average} />
                 <p className="mt-1 text-xs font-semibold text-ink-muted">
-                  {rating.data?.count ?? 0} client reviews · 100% on-time delivery
+                  {(level.data?.count ?? 0) > 0
+                    ? `${level.data?.count} completed review${level.data?.count === 1 ? "" : "s"}`
+                    : "No reviews yet. They come in as supervisors rate your finished work."}
                 </p>
               </div>
             </div>
 
-            {/* Visual 3-Stage Level Track */}
-            <div className="rounded-2xl border border-line-subtle bg-panel/40 p-4 space-y-3">
-              <div className="flex items-center justify-between text-xs font-bold text-ink">
-                <span className={rating.data?.level === "L1" ? "text-primary font-black" : "text-ink-muted"}>Level 1</span>
-                <span className={rating.data?.level === "L2" ? "text-primary font-black" : "text-ink-muted"}>
-                  Level 2 {rating.data?.level === "L2" ? "(Current)" : ""}
-                </span>
-                <span className={rating.data?.level === "L3" ? "text-primary font-black" : "text-ink-muted"}>Level 3</span>
+            <div className="space-y-3 rounded-2xl border border-line-subtle bg-panel/40 p-4">
+              <div className="flex items-center justify-between text-xs font-bold">
+                <span className={level.data?.level === "L1" || !level.data?.level ? "font-black text-primary" : "text-ink-muted"}>Level 1</span>
+                <span className={level.data?.level === "L2" ? "font-black text-primary" : "text-ink-muted"}>Level 2 (10 · 4.0)</span>
+                <span className={level.data?.level === "L3" ? "font-black text-primary" : "text-ink-muted"}>Level 3 (30 · 4.0)</span>
               </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-line-subtle">
+                <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${levelProgress(level.data)}%` }} />
+              </div>
+              <p className="text-[11px] font-semibold text-ink-muted">
+                {level.data?.level === "L3"
+                  ? "Level 3 gives priority access to high-tier direct offers."
+                  : level.data?.level === "L2"
+                    ? `Level 3 needs ${L3_REVIEWS} reviews averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`
+                    : `Level 2 needs ${L2_REVIEWS} reviews averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`}
+              </p>
+            </div>
+          </div>
+        </motion.section>
 
-              {/* Stepper Track */}
-              <div className="relative flex items-center">
-                <div className="h-2 w-full rounded-full bg-line-subtle overflow-hidden">
-                  <div
-                    className="h-full bg-primary transition-all duration-500 rounded-full"
-                    style={{
-                      width: rating.data?.level === "L2" ? "65%" : rating.data?.level === "L3" ? "100%" : "20%",
-                    }}
-                  />
-                </div>
+        <motion.section variants={cardMotion} className={cn(CARD, "gap-4 lg:col-span-2")} aria-labelledby="portfolio">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-info-bg text-primary">
+                <FolderPlus className="h-5 w-5" aria-hidden="true" />
               </div>
+              <div>
+                <h2 id="portfolio" className="text-[15px] font-extrabold tracking-[-0.02em]">Portfolio samples</h2>
+                <p className="text-xs text-ink-muted">Add past work links so supervisors see your strengths before sending offers.</p>
+              </div>
+            </div>
+          </div>
 
-              <div className="flex items-center justify-between text-[11px] text-ink-muted">
-                <span>{rating.data?.count ?? 0} / 30 reviews to Level 3</span>
-                <span className="font-semibold text-primary">30m early access active</span>
-              </div>
+          {portfolioItems.length > 0 ? (
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {portfolioItems.map((item) => (
+                <li key={item.id} className="flex items-start justify-between gap-3 rounded-2xl bg-panel/60 p-3.5">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-extrabold">{item.title}</p>
+                    <p className="text-xs font-semibold text-ink-muted">{item.category}</p>
+                    {item.description ? <p className="mt-1 text-xs text-ink-2 line-clamp-2">{item.description}</p> : null}
+                    {item.url ? (
+                      <a
+                        href={item.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                      >
+                        View sample
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${item.title}`}
+                    disabled={deletePortfolio.isPending}
+                    onClick={() => deletePortfolio.mutate(item.id)}
+                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-3 hover:bg-danger-bg hover:text-danger-ink"
+                  >
+                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+
+          <div className="grid gap-3 rounded-2xl border border-line-subtle bg-panel/30 p-4 sm:grid-cols-3">
+            <div className="space-y-1">
+              <Label htmlFor="portTitle" className="text-xs text-ink-2">Sample title</Label>
+              <Input
+                id="portTitle"
+                value={portTitle}
+                maxLength={120}
+                onChange={(e) => setPortTitle(cleanText(e.target.value, 120))}
+                placeholder="e.g. Fintech product launch guide"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="portCategory" className="text-xs text-ink-2">Discipline</Label>
+              <Input
+                id="portCategory"
+                value={portCategory}
+                maxLength={60}
+                onChange={(e) => setPortCategory(cleanText(e.target.value, 60))}
+                placeholder="Writing & Content"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="portUrl" className="text-xs text-ink-2">Public HTTPS link</Label>
+              <Input
+                id="portUrl"
+                type="url"
+                value={portUrl}
+                maxLength={2048}
+                onChange={(e) => setPortUrl(cleanText(e.target.value, 2048))}
+                placeholder="https://..."
+              />
+            </div>
+            <div className="space-y-1 sm:col-span-2">
+              <Label htmlFor="portDesc" className="text-xs text-ink-2">Short note (optional)</Label>
+              <Textarea
+                id="portDesc"
+                rows={1}
+                value={portDesc}
+                maxLength={400}
+                onChange={(e) => setPortDesc(cleanText(e.target.value, 400))}
+                placeholder="What problem it solved and your role..."
+              />
+            </div>
+            <div className="flex items-end">
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={portTitle.trim().length < 3 || addPortfolio.isPending}
+                onClick={() => addPortfolio.mutate()}
+              >
+                {addPortfolio.isPending ? "Adding..." : "Add sample"}
+              </Button>
             </div>
           </div>
         </motion.section>
@@ -346,7 +469,21 @@ export function ProfilePage() {
           <div className="grid gap-4 md:grid-cols-3">
             <div className="space-y-1.5">
               <Label htmlFor="fullName" className="text-xs text-ink-2">Full name</Label>
-              <Input id="fullName" value={fullName} maxLength={100} onChange={(event) => setFullName(cleanName(event.target.value))} autoComplete="name" />
+              <Input
+                id="fullName"
+                value={fullName}
+                maxLength={100}
+                onChange={(event) => setFullName(cleanName(event.target.value))}
+                autoComplete="name"
+                disabled={nameLocked}
+                readOnly={nameLocked}
+                aria-describedby={nameLocked ? "name-locked" : undefined}
+              />
+              {nameLocked ? (
+                <p id="name-locked" className="text-[11.5px] font-semibold text-ink-muted">
+                  Matches your PAN. Ask Support to change it.
+                </p>
+              ) : null}
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="whatsapp" className="text-xs text-ink-2">WhatsApp number</Label>
@@ -475,7 +612,7 @@ function MfaSecurityCard() {
             <Smartphone className="h-5 w-5 text-ink-2" aria-hidden="true" />
             <div>
               <p className="text-sm font-bold text-ink">Authenticator App (TOTP)</p>
-              <p className="text-xs text-ink-muted">Code requested upon each sign-in.</p>
+              <p className="text-xs text-ink-muted">Asked for each time you sign in.</p>
             </div>
           </div>
           <Button
@@ -496,7 +633,13 @@ function MfaSecurityCard() {
                 Scan the QR code in your authenticator app, or enter the secret key manually.
               </p>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setEnrollData(null)}>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setEnrollData(null);
+              }}
+            >
               Cancel
             </Button>
           </div>
@@ -609,7 +752,7 @@ function Stars({ value }: { value: number | null }) {
 const SHORTCUTS = [
   { to: "/dashboard?view=earnings", label: "Earnings", sub: "Payouts and tax", icon: Wallet, tone: "bg-success-bg text-success-ink" },
   { to: "/notifications", label: "Alerts", sub: "Updates on your work", icon: Bell, tone: "bg-info-bg text-primary" },
-  { to: "/refer", label: "Refer and earn", sub: "Invite people you trust", icon: Gift, tone: "bg-violet-light text-violet" },
+  { to: "/refer", label: "Refer and earn", sub: "Invite friends", icon: Gift, tone: "bg-violet-light text-violet" },
   { to: "/tickets", label: "Support", sub: "Ask us anything", icon: LifeBuoy, tone: "bg-warning-bg text-warning-ink" },
 ];
 
@@ -618,7 +761,7 @@ function Shortcuts() {
   const notifications = useNotifications();
   const unread = (notifications.data ?? []).filter((item) => !item.readAt).length;
   return (
-    <motion.nav variants={cardMotion} aria-label="Account shortcuts" className="grid grid-cols-2 gap-3 lg:col-span-2 lg:grid-cols-4">
+    <motion.nav variants={cardMotion} aria-label="Account shortcuts" className="grid grid-cols-1 gap-3 min-[440px]:grid-cols-2 lg:col-span-2 lg:grid-cols-4">
       {SHORTCUTS.map((item) => (
         <Link
           key={item.to}
@@ -686,4 +829,3 @@ function AuthenticatorQrView({ qrCode, uri }: { qrCode?: string; uri?: string })
     </div>
   );
 }
-

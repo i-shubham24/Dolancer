@@ -1,13 +1,13 @@
 import { Logo } from "@/components/ui/Logo";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, Globe2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { Select } from "@/components/ui/Select";
 import { StitchBadge, StitchCard, StitchColorCard } from "@/components/stitch/StitchPrimitives";
-import { setMyCountry, updateProfileBasics } from "./api";
-import { supabase } from "@/lib/supabase";
+import { setMyCountry, updateProfileBasics, refreshAuthSession } from "./api";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { isDemo } from "@/lib/demo-data";
@@ -29,11 +29,27 @@ const COUNTRIES = [
   { code: "DE", name: "Germany" },
 ];
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const THIS_YEAR = new Date().getFullYear();
+const DAY_OPTIONS = Array.from({ length: 31 }, (_, index) => ({ value: String(index + 1), label: String(index + 1) }));
+const MONTH_OPTIONS = MONTHS.map((name, index) => ({ value: String(index + 1), label: name }));
+// Eighteen and over only, back a hundred years.
+const YEAR_OPTIONS = Array.from({ length: 83 }, (_, index) => String(THIS_YEAR - 18 - index)).map((year) => ({ value: year, label: year }));
+
+/** The app's dropdown look, matching the inputs around it. */
+const SELECT_CLASS =
+  "flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-line-card bg-surface px-4 text-sm font-medium shadow-soft-sm";
+
 export function CountryOnboardingPage() {
   const [fullName, setFullName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const [country, setCountry] = useState("IN");
-  const [dob, setDob] = useState("");
+  const [birthDay, setBirthDay] = useState("");
+  const [birthMonth, setBirthMonth] = useState("");
+  const [birthYear, setBirthYear] = useState("");
+  const dob = birthDay && birthMonth && birthYear ? `${birthYear}-${birthMonth.padStart(2, "0")}-${birthDay.padStart(2, "0")}` : "";
+  // Country is set once. If it saved but the next step failed, a retry must not set it again.
+  const countrySaved = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const navigate = useNavigate();
@@ -48,7 +64,11 @@ export function CountryOnboardingPage() {
       setError("Please enter your date of birth.");
       return;
     }
-    const birthDate = new Date(dob);
+    const birthDate = new Date(Number(birthYear), Number(birthMonth) - 1, Number(birthDay));
+    if (birthDate.getDate() !== Number(birthDay)) {
+      setError("That date does not exist. Check the day and month.");
+      return;
+    }
     const age = (Date.now() - birthDate.getTime()) / (1000 * 60 * 60 * 24 * 365.25);
     if (age < 18) {
       setError("You must be 18 or older to use Dolancer.");
@@ -58,7 +78,10 @@ export function CountryOnboardingPage() {
     setBusy(true);
     setError(null);
     try {
-      await setMyCountry(country);
+      if (!countrySaved.current) {
+        await setMyCountry(country);
+        countrySaved.current = true;
+      }
       await updateProfileBasics({
         fullName: fullName.trim(),
         whatsapp: whatsapp.trim() || null,
@@ -66,9 +89,8 @@ export function CountryOnboardingPage() {
       // Note: Date of birth is validated but currently stored in auth metadata or ignored
       // until the backend profile schema is updated to persist it per the PRD.
       
-      // The role and onboarding claims are stamped at token issue, so refresh
-      // before routing or the app reads a stale JWT. The demo session has no JWT.
-      if (!isDemo()) await supabase.auth.refreshSession();
+      // Refresh the session so the updated profile claims take effect immediately.
+      if (!isDemo()) await refreshAuthSession();
       navigate(next, { replace: true });
     } catch (cause) {
       setError(toUserError(cause, "Could not save your details. Try again."));
@@ -123,30 +145,23 @@ export function CountryOnboardingPage() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="dob">Date of birth</Label>
-            <Input
-              id="dob"
-              type="date"
-              required
-              value={dob}
-              onChange={(event) => setDob(event.target.value)}
-            />
+            <Label id="dob-label">Date of birth</Label>
+            <div className="grid grid-cols-[1fr_1.2fr_1.4fr] gap-2" role="group" aria-labelledby="dob-label">
+              <Select label="Day of birth" placeholder="Day" value={birthDay} onChange={setBirthDay} options={DAY_OPTIONS} className={SELECT_CLASS} />
+              <Select label="Month of birth" placeholder="Month" value={birthMonth} onChange={setBirthMonth} options={MONTH_OPTIONS} className={SELECT_CLASS} />
+              <Select label="Year of birth" placeholder="Year" value={birthYear} onChange={setBirthYear} options={YEAR_OPTIONS} className={SELECT_CLASS} />
+            </div>
           </div>
 
           <div className="space-y-2">
             <Label htmlFor="country">Country</Label>
-            <select
+            <Select
               id="country"
               value={country}
-              onChange={(event) => setCountry(event.target.value)}
-              className="w-full rounded-xl border border-line-card bg-surface px-4 py-3 text-sm font-medium shadow-soft-sm outline-none transition-all focus:border-highlight focus:ring-4 focus:ring-highlight-light"
-            >
-              {COUNTRIES.map((entry) => (
-                <option key={entry.code} value={entry.code}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
+              onChange={setCountry}
+              options={COUNTRIES.map((entry) => ({ value: entry.code, label: entry.name }))}
+              className={SELECT_CLASS}
+            />
           </div>
 
           <div className="space-y-2">

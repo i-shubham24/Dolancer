@@ -1,7 +1,5 @@
-import { supabase } from "@/lib/supabase";
-import { selectColumns } from "@/lib/select";
+import { api } from "@/lib/api-client";
 import { demo, demoRespond, isDemo } from "@/lib/demo-data";
-import type { SkillRow } from "@/types/database";
 
 export interface SkillOption {
   id: string;
@@ -10,11 +8,16 @@ export interface SkillOption {
   selected: boolean;
 }
 
-async function currentUserId(): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  const id = data.user?.id;
-  if (!id) throw new Error("Not signed in");
-  return id;
+interface ConfigCategoryDto {
+  id: string;
+  name: string;
+  category?: string;
+  subCategories?: Array<{ id?: string; name: string } | string>;
+}
+
+interface DoerProfileSkillsDto {
+  fields?: string[];
+  subCategories?: string[];
 }
 
 function pickDemoSkill(skillId: string, selected: boolean): Promise<void> {
@@ -25,63 +28,68 @@ function pickDemoSkill(skillId: string, selected: boolean): Promise<void> {
 }
 
 /**
- * The skill catalogue, marked with what this doer has picked.
- *
- * Skills are not decoration: doer_pool joins doer_skills to the project category,
- * so an unpicked category means that work is invisible, and picking nothing means
- * an empty board. The UI has to say that plainly or a doer will assume the platform
- * has no work.
+ * Fetch available categories/disciplines (`GET /api/v1/config/categories`) combined with
+ * the doer's active selections on `/api/v1/doer/profile`.
  */
 export async function fetchSkills(): Promise<SkillOption[]> {
   if (isDemo()) {
     return demoRespond(() => [...demo.skills].sort((a, b) => a.name.localeCompare(b.name)));
   }
 
-  const [catalogue, mine] = await Promise.all([
-    supabase
-      .from("skills")
-      .select(selectColumns("id", "name", "category"))
-      .order("name", { ascending: true })
-      .limit(500),
-    supabase.from("doer_skills").select(selectColumns("skill_id")).limit(500),
+  const [catalogueRes, profile] = await Promise.all([
+    api.get<{ items?: ConfigCategoryDto[]; categories?: ConfigCategoryDto[] } | ConfigCategoryDto[]>("/config/categories"),
+    api.get<DoerProfileSkillsDto>("/doer/profile"),
   ]);
 
-  if (catalogue.error) throw new Error(catalogue.error.message);
-  if (mine.error) throw new Error(mine.error.message);
+  const rawCategories = Array.isArray(catalogueRes)
+    ? catalogueRes
+    : (catalogueRes?.items ?? catalogueRes?.categories ?? []);
 
-  const chosen = new Set(
-    ((mine.data as unknown as { skill_id: string }[] | null) ?? []).map((row) => row.skill_id),
-  );
+  const selectedFields = new Set(profile?.fields ?? []);
+  const selectedSubs = new Set(profile?.subCategories ?? []);
 
-  return ((catalogue.data as unknown as SkillRow[] | null) ?? []).map((row) => ({
-    id: row.id,
-    name: row.name,
-    category: row.category,
-    selected: chosen.has(row.id),
-  }));
+  const options: SkillOption[] = [];
+  for (const cat of rawCategories) {
+    const subs = cat.subCategories ?? [];
+    if (subs.length > 0) {
+      for (const sub of subs) {
+        const subName = typeof sub === "string" ? sub : sub.name;
+        const subId = typeof sub === "string" ? `${cat.id}:${sub}` : (sub.id ?? `${cat.id}:${sub.name}`);
+        options.push({
+          id: subId,
+          name: subName,
+          category: cat.category ?? cat.name,
+          selected: selectedSubs.has(subId) || selectedSubs.has(subName) || selectedFields.has(cat.name),
+        });
+      }
+    } else {
+      options.push({
+        id: cat.id,
+        name: cat.name,
+        category: cat.category ?? cat.name,
+        selected: selectedFields.has(cat.id) || selectedFields.has(cat.name),
+      });
+    }
+  }
+
+  return options.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+async function persistSkillSelection(skillId: string, add: boolean): Promise<void> {
+  const all = await fetchSkills();
+  const nextSelected = all.filter((skill) => (skill.id === skillId ? add : skill.selected));
+  const fields = [...new Set(nextSelected.map((skill) => skill.category))];
+  const subCategories = [...new Set(nextSelected.map((skill) => skill.name))];
+
+  await api.patch("/doer/profile", { fields, subCategories });
 }
 
 export async function addSkill(skillId: string): Promise<void> {
   if (isDemo()) return pickDemoSkill(skillId, true);
-
-  const doerId = await currentUserId();
-  const { error } = await supabase
-    .from("doer_skills")
-    .upsert(
-      { doer_id: doerId, skill_id: skillId },
-      { onConflict: "doer_id,skill_id", ignoreDuplicates: true },
-    );
-  if (error) throw new Error(error.message);
+  await persistSkillSelection(skillId, true);
 }
 
 export async function removeSkill(skillId: string): Promise<void> {
   if (isDemo()) return pickDemoSkill(skillId, false);
-
-  const doerId = await currentUserId();
-  const { error } = await supabase
-    .from("doer_skills")
-    .delete()
-    .eq("doer_id", doerId)
-    .eq("skill_id", skillId);
-  if (error) throw new Error(error.message);
+  await persistSkillSelection(skillId, false);
 }

@@ -58,7 +58,7 @@ export function MarketingLayout() {
                   key={item.to}
                   to={item.to}
                   className={cn(
-                    "text-sm font-medium transition-colors",
+                    "-my-3 inline-flex min-h-[44px] items-center text-sm font-medium transition-colors",
                     location.hash === item.hash
                       ? "text-[#0a65c0] font-bold"
                       : "text-slate-600 hover:text-[#0a65c0]"
@@ -72,7 +72,7 @@ export function MarketingLayout() {
                   to={item.to}
                   className={({ isActive }) =>
                     cn(
-                      "text-sm font-medium transition-colors",
+                      "-my-3 inline-flex min-h-[44px] items-center text-sm font-medium transition-colors",
                       isActive ? "text-[#0a65c0] font-bold" : "text-slate-600 hover:text-[#0a65c0]"
                     )
                   }

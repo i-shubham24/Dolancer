@@ -1,36 +1,28 @@
 import { useQuery } from "@tanstack/react-query";
+import { api } from "@/lib/api-client";
 import { internalPath } from "@/lib/safe-next";
-import { supabase } from "@/lib/supabase";
 import { demo, demoRespond, isDemo } from "@/lib/demo-data";
-import { selectColumns } from "@/lib/select";
 import { qk } from "@/lib/query-keys";
-import type { NotificationRow } from "@/types/database";
 
-/**
- * Notification copy lives here, not in the database.
- *
- * Rows are content free by construction: they carry a template key, entity ids and
- * a deep link, and there is no body column for a message, a name, or anything
- * doer-identifying to be stored in. So the client renders fixed copy per template,
- * and an unknown key degrades to something neutral rather than exposing the raw key.
- */
 const TEMPLATES: Record<string, string> = {
-  quote_ready: "A quote is ready",
-  payment_held: "Payment confirmed, work can start",
-  project_delivered: "Work delivered",
+  quote_ready: "A task is being set up for you",
+  payment_held: "Your task is ready to start",
+  project_delivered: "Your work went to the final check",
   project_approved: "Your work was approved",
   revision_requested: "Changes requested",
   payout_released: "A payout reached your account",
   payout_failed: "A payout did not go through",
   message_posted: "New message from your supervisor",
   work_invite: "A supervisor has new work for you",
+  offer_expiring: "An offer ends in 30 minutes",
+  support_reply: "Support replied to your request",
+  support_resolved: "Your support request is resolved",
   verification_approved: "You are verified",
   verification_rejected: "Verification needs another look",
 };
 
 export interface Notification {
   id: string;
-  /** The template key, which decides the icon and colour. */
   type: string;
   title: string;
   deepLink: string | null;
@@ -38,27 +30,46 @@ export interface Notification {
   createdAt: string;
 }
 
-async function fetchNotificationRows(): Promise<NotificationRow[]> {
-  if (isDemo()) return demoRespond(() => demo.notifications);
-
-  const { data, error } = await supabase
-    .from("notifications")
-    .select(selectColumns("id", "template_type", "deep_link", "read_at", "created_at"))
-    .order("created_at", { ascending: false })
-    .limit(50);
-  if (error) throw new Error(error.message);
-  return (data as unknown as NotificationRow[] | null) ?? [];
+interface NotificationDto {
+  id: string;
+  templateType?: string;
+  template_type?: string;
+  type?: string;
+  deepLink?: string | null;
+  deep_link?: string | null;
+  readAt?: string | null;
+  read_at?: string | null;
+  createdAt?: string;
+  created_at?: string;
 }
 
 export async function fetchNotifications(): Promise<Notification[]> {
-  return (await fetchNotificationRows()).map((row) => ({
-    id: row.id,
-    type: row.template_type,
-    title: TEMPLATES[row.template_type] ?? "Something happened on your work",
-    deepLink: internalPath(row.deep_link),
-    readAt: row.read_at,
-    createdAt: row.created_at,
-  }));
+  if (isDemo()) {
+    return demoRespond(() =>
+      demo.notifications.map((row) => ({
+        id: row.id,
+        type: row.template_type,
+        title: TEMPLATES[row.template_type] ?? "Something happened on your work",
+        deepLink: internalPath(row.deep_link),
+        readAt: row.read_at,
+        createdAt: row.created_at,
+      })),
+    );
+  }
+
+  const res = await api.get<{ items?: NotificationDto[] } | NotificationDto[]>("/notifications");
+  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  return rows.map((row) => {
+    const type = row.templateType ?? row.template_type ?? row.type ?? "general";
+    return {
+      id: row.id,
+      type,
+      title: TEMPLATES[type] ?? "Something happened on your work",
+      deepLink: internalPath(row.deepLink ?? row.deep_link ?? null),
+      readAt: row.readAt ?? row.read_at ?? null,
+      createdAt: row.createdAt ?? row.created_at ?? new Date().toISOString(),
+    };
+  });
 }
 
 export async function markAllRead(): Promise<void> {
@@ -69,15 +80,9 @@ export async function markAllRead(): Promise<void> {
     });
   }
 
-  // read_at is the only column granted for update on this table.
-  const { error } = await supabase
-    .from("notifications")
-    .update({ read_at: new Date().toISOString() })
-    .is("read_at", null);
-  if (error) throw new Error(error.message);
+  await api.patch("/notifications/read-all", {});
 }
 
-/** Mark one alert read, when the doer opens it. RLS limits this to their own rows. */
 export async function markRead(id: string): Promise<void> {
   if (isDemo()) {
     return demoRespond(() => {
@@ -86,16 +91,10 @@ export async function markRead(id: string): Promise<void> {
     });
   }
 
-  const { error } = await supabase
-    .from("notifications")
-    .update({ read_at: new Date().toISOString() })
-    .eq("id", id)
-    .is("read_at", null);
-  if (error) throw new Error(error.message);
+  await api.patch(`/notifications/${encodeURIComponent(id)}/read`, {});
 }
 
 /** The alert list, shared by the Alerts page and the bell in the app shell. */
 export function useNotifications() {
-  // A light poll as a backstop for the realtime channel, only while the tab is open.
   return useQuery({ queryKey: qk.notifications.list(), queryFn: fetchNotifications, refetchInterval: 60_000 });
 }

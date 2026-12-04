@@ -1,0 +1,7 @@
+Contact: mailto:security@dolancer.in
+Expires: 2027-11-18T00:00:00.000Z
+Preferred-Languages: en, hi
+Canonical: https://dolancer.vercel.app/.well-known/security.txt
+Policy: https://dolancer.vercel.app/legal/privacy
+Acknowledgments: https://dolancer.vercel.app/
+Hiring: https://dolancer.vercel.app/how-it-works

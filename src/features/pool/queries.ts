@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { qk } from "@/lib/query-keys";
-import { fetchPool, claimProject, type PoolSort } from "./api";
+import { fetchPool, claimProject, declineOffer, type PoolSort } from "./api";
 
 export function usePool(sort: PoolSort) {
   return useQuery({
@@ -32,6 +32,23 @@ export function useClaimProject() {
       void queryClient.invalidateQueries({ queryKey: qk.pool.all() });
       void queryClient.invalidateQueries({ queryKey: qk.work.all() });
       void queryClient.invalidateQueries({ queryKey: qk.profile() });
+    },
+    onError: (error: Error) => {
+      toast.error(error.message);
+    },
+  });
+}
+
+/** Declining a direct offer. The offer leaves the list either way. */
+export function useDeclineOffer() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: declineOffer,
+    onSuccess: (result) => {
+      if (!result.ok) toast.warning(result.message);
+      else toast.success("Declined. Your supervisor has been told.");
+      void queryClient.invalidateQueries({ queryKey: qk.pool.all() });
     },
     onError: (error: Error) => {
       toast.error(error.message);

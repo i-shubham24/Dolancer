@@ -87,12 +87,24 @@ export function WorkCard({ project }: { project: DoerProject }) {
             <Ring value={progress} tone={project.status === "approved" ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"} />
           )}
           <div className="min-w-0 flex-1">
-            <p className="text-[11px] font-bold text-ink-muted">{closed ? "Finished" : "Submission Deadline"}</p>
-            <div className={cn("flex items-center gap-1 whitespace-nowrap text-[13px] font-bold", closed ? "text-ink" : URGENCY_TEXT[urgency])}>
+            {/* Once it is submitted, the deadline is met: a countdown or "Overdue" no longer applies. */}
+            <p className="text-[11px] font-bold text-ink-muted">
+              {closed ? "Finished" : review ? "Submitted" : "Submission Deadline"}
+            </p>
+            <div
+              className={cn(
+                "flex items-center gap-1 whitespace-nowrap text-[13px] font-bold",
+                closed || review || !project.deliveryAt ? "text-ink" : URGENCY_TEXT[urgency],
+              )}
+            >
               {closed ? (
                 formatDate(project.updatedAt)
-              ) : (
+              ) : review ? (
+                "With your supervisor"
+              ) : project.deliveryAt ? (
                 <DeadlineCounter deliveryAt={project.deliveryAt} />
+              ) : (
+                "No deadline set"
               )}
             </div>
           </div>

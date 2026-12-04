@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { qk } from "@/lib/query-keys";
+import { toUserError } from "@/lib/user-error";
 import type { WorkBucket } from "@/types/domain";
-import type { RpcResult } from "@/lib/rpc";
+import type { RpcResult } from "@/lib/api-client";
 import {
   fetchProject,
   fetchProjects,
   setProgress,
-  setWorkingDoc,
   startWork,
   submitForReview,
 } from "./api";
@@ -46,12 +46,14 @@ function useLifecycleMutation<TArgs>(
     mutationFn,
     onSuccess: (result) => {
       if (result.ok) toast.success(successMessage);
-      else toast.warning(result.message);
+      // A refusal ("not yet") is a warning; a failure is an error.
+      else if (result.kind === "rejected") toast.warning(result.message);
+      else toast.error(toUserError(new Error(result.message), "That did not go through. Try again."));
 
       void queryClient.invalidateQueries({ queryKey: qk.work.detail(projectId) });
       void queryClient.invalidateQueries({ queryKey: qk.work.all() });
     },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => toast.error(toUserError(error, "That did not go through. Try again.")),
   });
 }
 
@@ -67,14 +69,6 @@ export function useSubmitForReview(projectId: string) {
   return useLifecycleMutation(
     () => submitForReview(projectId),
     "Submitted. Your supervisor will review it.",
-    projectId,
-  );
-}
-
-export function useSetWorkingDoc(projectId: string) {
-  return useLifecycleMutation(
-    (url: string) => setWorkingDoc(projectId, url),
-    "Working link saved.",
     projectId,
   );
 }

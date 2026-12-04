@@ -1,8 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
-import { supabase } from "@/lib/supabase";
+import { api } from "@/lib/api-client";
 import { demoRespond, isDemo } from "@/lib/demo-data";
-import { selectColumns } from "@/lib/select";
 import { formatDate } from "@/lib/datetime";
 import { cn } from "@/lib/cn";
 import { Skeleton, LoadingAnnounce } from "@/components/brutal/Skeleton";
@@ -13,31 +12,15 @@ import { LEGAL_PAGES, LOCAL_DOCUMENTS, isLegalKind, type LegalDocument, type Leg
 async function fetchLegalDocument(kind: LegalKind): Promise<LegalDocument | null> {
   if (isDemo()) return demoRespond(() => LOCAL_DOCUMENTS[kind]);
 
-  const { data, error } = await supabase
-    .from("current_legal_documents")
-    .select(selectColumns("kind", "version", "title", "content", "effective_at"))
-    .eq("kind", kind)
-    .limit(1);
-  if (error) throw new Error(error.message);
-
-  const row = (data as unknown as {
-    kind: LegalKind;
-    version: string;
-    title: string;
-    content: string;
-    effective_at: string | null;
-  }[] | null)?.[0];
-
-  // A kind with no published row yet falls back to the bundled text rather than an empty page.
-  return row
-    ? {
-        kind: row.kind,
-        version: row.version,
-        title: row.title,
-        content: row.content,
-        effectiveAt: row.effective_at,
-      }
-    : LOCAL_DOCUMENTS[kind];
+  try {
+    const doc = await api.get<LegalDocument>(`/public/legal/${encodeURIComponent(kind)}`, {
+      skipAuth: true,
+      skipRefresh: true,
+    });
+    return doc ?? LOCAL_DOCUMENTS[kind];
+  } catch {
+    return LOCAL_DOCUMENTS[kind];
+  }
 }
 
 function LegalBody({ content }: { content: string }) {

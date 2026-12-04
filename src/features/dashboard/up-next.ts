@@ -12,9 +12,9 @@ const WAITING_TO_START: DoerProject["status"][] = ["claimed", "quoted"];
  * do on it until the supervisor answers.
  */
 export function pickUpNext(projects: DoerProject[]): DoerProject | null {
+  // Soonest first; tasks with no deadline go last, in a stable order among themselves.
   const byDeadline = (a: DoerProject, b: DoerProject) => {
-    if (!a.deliveryAt) return 1;
-    if (!b.deliveryAt) return -1;
+    if (!a.deliveryAt || !b.deliveryAt) return Number(!a.deliveryAt) - Number(!b.deliveryAt);
     return +new Date(a.deliveryAt) - +new Date(b.deliveryAt);
   };
   const workable = projects.filter((p) => WORKABLE.includes(p.status));

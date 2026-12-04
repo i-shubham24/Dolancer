@@ -1,81 +1,205 @@
 import { useEffect } from "react";
-import { supabase } from "./supabase";
+import { io, type Socket } from "socket.io-client";
+import { getAccessToken, onAuthSessionChange } from "./api-client";
 import { isDemo } from "./demo-data";
+import { env } from "./env";
 
 /**
- * Realtime subscriptions.
+ * Socket.IO client targeting `${socketOrigin}/chat`.
  *
- * Three rules, all load bearing:
- *
- * 1. Every channel is PRIVATE. Realtime authorization is a separate policy layer
- *    from table RLS, evaluated at channel join, and a public channel bypasses it
- *    entirely. A public channel here would hand out doer messages to anyone who
- *    guessed the topic.
- * 2. setAuth() is called with no argument, so the client reads the current session
- *    itself rather than being handed a token that can go stale.
- * 3. Delivery is broadcast-from-database, never postgres_changes, which skips RLS
- *    on DELETE and does not scale.
- *
- * The topic format is not cosmetic: the realtime.messages policy parses the uuid
- * back out of the topic string and re-derives the same canRead predicate the tables
- * use, so a malformed topic simply fails to join.
+ * The @WebSocketGateway({ namespace: '/chat' }) on the NestJS backend lives outside
+ * the /api/v1 prefix, validates JWT on connection handshake, and scopes rooms via
+ * `chat:join` / `chat:leave` `{ projectId }`.
  */
 
-export const topics = {
-  thread: (threadId: string) => `thread:${threadId}`,
-  project: (projectId: string) => `project:${projectId}`,
-  notifications: (userId: string) => `notifications:${userId}`,
-} as const;
+type Listener = (payload: unknown) => void;
 
-type BroadcastHandler = (payload: unknown) => void;
+const MESSAGE_EVENTS = ["message:new", "message:updated", "message:removed"] as const;
+const PROJECT_EVENT = "doer-project:updated";
+const GLOBAL_EVENTS = [
+  "notification:new",
+  "offer:new",
+  "offer:withdrawn",
+  "offer:expired",
+  "doer-project:updated",
+] as const;
 
-function subscribe(topic: string, event: string, handler: BroadcastHandler): () => void {
-  if (isDemo()) return () => {};
+let socket: Socket | null = null;
+const roomCounts = new Map<string, number>();
+const messageListeners = new Map<string, Set<Listener>>();
+const projectListeners = new Map<string, Set<() => void>>();
+const globalListeners = new Set<(event: string, payload: unknown) => void>();
 
-  let disposed = false;
-  let cleanup: (() => void) | null = null;
+function extractProjectId(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object") return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.projectId === "string") return record.projectId;
+  if (typeof record.id === "string" && !record.message) return record.id;
+  if (record.message && typeof record.message === "object") {
+    const nested = record.message as Record<string, unknown>;
+    if (typeof nested.projectId === "string") return nested.projectId;
+  }
+  return null;
+}
 
-  void (async () => {
-    await supabase.realtime.setAuth();
-    // The component may have unmounted during the await; joining now would leak a
-    // channel nobody removes.
-    if (disposed) return;
+function getSocket(): Socket | null {
+  if (isDemo() || !env.socketOrigin) return null;
+  if (!getAccessToken()) return null;
 
-    const channel = supabase.channel(topic, { config: { private: true } });
-    channel.on("broadcast", { event }, (message) => handler(message));
-    channel.subscribe();
+  if (!socket) {
+    socket = io(`${env.socketOrigin}/chat`, {
+      auth: (cb) => cb({ token: getAccessToken() }),
+      withCredentials: true,
+      transports: ["websocket", "polling"],
+      autoConnect: true,
+    });
 
-    cleanup = () => {
-      void supabase.removeChannel(channel);
-    };
-  })();
+    socket.on("connect", () => {
+      for (const [projectId, count] of roomCounts.entries()) {
+        if (count > 0) socket?.emit("chat:join", { projectId });
+      }
+    });
+
+    for (const event of MESSAGE_EVENTS) {
+      socket.on(event, (payload: unknown) => {
+        const projectId = extractProjectId(payload);
+        if (projectId) {
+          for (const listener of messageListeners.get(projectId) ?? []) listener(payload);
+        } else {
+          for (const listeners of messageListeners.values()) {
+            for (const listener of listeners) listener(payload);
+          }
+        }
+        if (event === "message:new") {
+          for (const listener of globalListeners) listener(event, payload);
+        }
+      });
+    }
+
+    socket.on(PROJECT_EVENT, (payload: unknown) => {
+      const projectId = extractProjectId(payload);
+      if (projectId) {
+        for (const listener of projectListeners.get(projectId) ?? []) listener();
+      } else {
+        for (const listeners of projectListeners.values()) {
+          for (const listener of listeners) listener();
+        }
+      }
+      for (const listener of globalListeners) listener(PROJECT_EVENT, payload);
+    });
+
+    for (const event of ["notification:new", "offer:new", "offer:withdrawn", "offer:expired"] as const) {
+      socket.on(event, (payload: unknown) => {
+        for (const listener of globalListeners) listener(event, payload);
+      });
+    }
+  }
+
+  return socket;
+}
+
+onAuthSessionChange((session) => {
+  if (!session) {
+    if (socket) {
+      socket.disconnect();
+      socket = null;
+    }
+    return;
+  }
+  if (socket) {
+    socket.auth = { token: session.accessToken };
+    if (socket.connected) {
+      socket.disconnect().connect();
+    } else {
+      socket.connect();
+    }
+  }
+});
+
+function retainRoom(projectId: string): () => void {
+  const activeSocket = getSocket();
+  const next = (roomCounts.get(projectId) ?? 0) + 1;
+  roomCounts.set(projectId, next);
+  if (next === 1 && activeSocket?.connected) {
+    activeSocket.emit("chat:join", { projectId });
+  }
 
   return () => {
-    disposed = true;
-    cleanup?.();
+    const remaining = Math.max(0, (roomCounts.get(projectId) ?? 1) - 1);
+    if (remaining === 0) {
+      roomCounts.delete(projectId);
+      socket?.emit("chat:leave", { projectId });
+    } else {
+      roomCounts.set(projectId, remaining);
+    }
   };
 }
 
-/** New messages in a thread. The payload carries the full message row. */
-export function useThreadStream(threadId: string | null, onMessage: (payload: unknown) => void) {
+/** Real-time message stream for one project thread (`chat:join` `{ projectId }`). */
+export function useThreadStream(projectId: string | null, onMessage: (payload: unknown) => void) {
   useEffect(() => {
-    if (!threadId) return;
-    return subscribe(topics.thread(threadId), "INSERT", onMessage);
-  }, [threadId, onMessage]);
+    if (isDemo() || !projectId) return;
+
+    let set = messageListeners.get(projectId);
+    if (!set) {
+      set = new Set();
+      messageListeners.set(projectId, set);
+    }
+    set.add(onMessage);
+    const releaseRoom = retainRoom(projectId);
+
+    return () => {
+      releaseRoom();
+      const current = messageListeners.get(projectId);
+      if (current) {
+        current.delete(onMessage);
+        if (current.size === 0) messageListeners.delete(projectId);
+      }
+    };
+  }, [projectId, onMessage]);
 }
 
-/** Project changes. Content free: the payload is only the project id. */
+/** Project status/workspace updates (`doer-project:updated`). */
 export function useProjectChanges(projectId: string | null, onChange: () => void) {
   useEffect(() => {
-    if (!projectId) return;
-    return subscribe(topics.project(projectId), "change", onChange);
+    if (isDemo() || !projectId) return;
+
+    let set = projectListeners.get(projectId);
+    if (!set) {
+      set = new Set();
+      projectListeners.set(projectId, set);
+    }
+    set.add(onChange);
+    const releaseRoom = retainRoom(projectId);
+
+    return () => {
+      releaseRoom();
+      const current = projectListeners.get(projectId);
+      if (current) {
+        current.delete(onChange);
+        if (current.size === 0) projectListeners.delete(projectId);
+      }
+    };
   }, [projectId, onChange]);
 }
 
-/** New notifications. Content free: the payload is only the notification id. */
-export function useNotificationStream(userId: string | null, onNew: () => void) {
+/** Notifications and offer pool updates across the authenticated Socket.IO namespace. */
+export function useNotificationStream(
+  userId: string | null,
+  onNew: (event?: string, payload?: unknown) => void,
+) {
   useEffect(() => {
-    if (!userId) return;
-    return subscribe(topics.notifications(userId), "new", onNew);
+    if (isDemo() || !userId) return;
+    getSocket();
+
+    const handler = (event: string, payload: unknown) => {
+      if ((GLOBAL_EVENTS as readonly string[]).includes(event) || event === "message:new") {
+        onNew(event, payload);
+      }
+    };
+    globalListeners.add(handler);
+    return () => {
+      globalListeners.delete(handler);
+    };
   }, [userId, onNew]);
 }

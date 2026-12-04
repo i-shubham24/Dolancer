@@ -138,7 +138,8 @@ export function WeekCard({ events, loading }: { events: CalendarEvent[]; loading
                 </button>
               ) : inWeek.length > 0 ? (
                 <span className="rounded-full bg-panel px-2 py-0.5 text-[11px] font-extrabold text-ink-muted">
-                  {inWeek.length} {inWeek.length === 1 ? "task" : "tasks"}
+                  {/* Deadlines, reminders and payouts together, so "items", not "tasks". */}
+                  {inWeek.length} {inWeek.length === 1 ? "item" : "items"}
                 </span>
               ) : null}
             </div>
@@ -273,7 +274,7 @@ export function WeekCard({ events, loading }: { events: CalendarEvent[]; loading
               <div className="pt-2 border-t border-line-subtle/70 space-y-2">
                 <div className="flex items-center justify-between px-1">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-ink-3">
-                    Coming Up Next Week
+                    Coming up soon
                   </span>
                   <span className="text-[11px] font-semibold text-ink-muted">
                     {upcomingBeyondWeek.length} scheduled
@@ -317,6 +318,7 @@ export function WeekCard({ events, loading }: { events: CalendarEvent[]; loading
           >
             <Plus className="h-3.5 w-3.5" />
             <span className="hidden min-[380px]:inline">Reminder</span>
+            <span className="sr-only min-[380px]:hidden">Add a reminder</span>
           </Button>
         </div>
       </div>

@@ -69,7 +69,7 @@ function PopupCard({ popup }: { popup: Popup }) {
             <Link
               to={popup.href}
               onClick={() => dismiss(popup.id)}
-              className="group mt-2 inline-flex items-center gap-1 text-xs font-bold text-primary"
+              className="group -mb-2 mt-0.5 inline-flex min-h-[40px] items-center gap-1 pr-2 text-xs font-bold text-primary"
             >
               Open
               <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />

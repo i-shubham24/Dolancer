@@ -1,19 +1,24 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { purgeUserData } from "@/lib/session-purge";
-import type { Session, User } from "@supabase/supabase-js";
+import { claimDeviceFor, purgeUserData } from "@/lib/session-purge";
+import {
+  api,
+  clearStoredSession,
+  onAuthSessionChange,
+  readStoredSession,
+  refreshAccessToken,
+  setStoredSession,
+  type AuthSession,
+  type AuthUser,
+} from "@/lib/api-client";
 import { demoAuth, isDemo } from "@/lib/demo-auth";
 
 interface AuthContextValue {
-  session: Session | null;
-  user: User | null;
+  session: AuthSession | null;
+  user: AuthUser | null;
   /** True until the initial session lookup settles. */
   loading: boolean;
-  /**
-   * Role stamped into the JWT by the custom access token hook, read from
-   * profiles.role. A fresh signup is "user" until an approved doer application
-   * flips it, which is why the dashboard has to work for a non-doer.
-   */
+  /** Role returned by /api/v1/auth/me (e.g. "doer", "user", "admin"). */
   role: string | null;
 }
 
@@ -24,27 +29,11 @@ const AuthContext = createContext<AuthContextValue>({
   role: null,
 });
 
-function readRole(session: Session | null): string | null {
-  if (!session?.access_token) return null;
-  try {
-    const [, payload] = session.access_token.split(".");
-    if (!payload) return null;
-    const json = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-    ) as Record<string, unknown>;
-    const role = json["dolancer_role"];
-    return typeof role === "string" ? role : null;
-  } catch {
-    return null;
-  }
-}
-
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const lastUser = useRef<string | null>(null);
-  // The demo session is local, so there is no lookup to wait for.
-  const [session, setSession] = useState<Session | null>(() =>
-    isDemo() ? demoAuth.getSession() : null,
+  const [session, setSession] = useState<AuthSession | null>(() =>
+    isDemo() ? demoAuth.getSession() : readStoredSession(),
   );
   const [loading, setLoading] = useState(() => !isDemo());
 
@@ -52,44 +41,53 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (isDemo()) return demoAuth.onChange(setSession);
 
     let active = true;
-    let unsubscribe: (() => void) | undefined;
+    const unsubscribe = onAuthSessionChange((next) => {
+      if (!active) return;
+      setSession(next);
+      setLoading(false);
+    });
 
-    // The Supabase client is roughly a fifth of the first-load JavaScript, and a
-    // visitor reading the public pages does not need it before first paint. So it
-    // is fetched here instead of with the entry chunk; `loading` stays true until
-    // the session lookup settles, exactly as before.
-    import("@/lib/supabase")
-      .then(({ supabase }) => {
-        if (!active) return;
-
-        supabase.auth.getSession().then(({ data }) => {
+    const bootstrap = async () => {
+      try {
+        let current = readStoredSession();
+        if (!current) {
+          const token = await refreshAccessToken();
+          if (token) current = readStoredSession();
+        }
+        if (current?.accessToken) {
+          const me = await api.get<AuthUser>("/auth/me");
           if (!active) return;
-          setSession(data.session);
-          setLoading(false);
-        });
-
-        const { data: subscription } = supabase.auth.onAuthStateChange((_event, next) => {
-          setSession(next);
-          setLoading(false);
-        });
-        unsubscribe = () => subscription.subscription.unsubscribe();
-      })
-      .catch(() => {
-        // The client did not load. Treat it as signed out rather than loading forever.
+          setStoredSession({
+            ...current,
+            user: { ...current.user, ...me },
+          });
+        } else if (active) {
+          setSession(null);
+        }
+      } catch {
+        if (active) clearStoredSession();
+      } finally {
         if (active) setLoading(false);
-      });
+      }
+    };
+
+    void bootstrap();
 
     return () => {
       active = false;
-      unsubscribe?.();
+      unsubscribe();
     };
   }, []);
 
   // When an account signs out, or another one takes its place, drop everything the
-  // last one left behind: cached pages, and what this device kept for them. Stores in
-  // memory still hold it too, so a fresh load finishes the job.
+  // last one left behind: cached pages and device-local drafts.
   useEffect(() => {
     const id = session?.user?.id ?? null;
+    if (id && claimDeviceFor(id)) {
+      queryClient.clear();
+      window.location.reload();
+      return;
+    }
     const previous = lastUser.current;
     lastUser.current = id;
     if (!previous || previous === id) return;
@@ -103,8 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       user: session?.user ?? null,
       loading,
-      // The demo session carries no JWT claims. The sample account is an approved doer.
-      role: isDemo() ? (session ? "doer" : null) : readRole(session),
+      role: isDemo() ? (session ? "doer" : null) : (session?.user?.role ?? null),
     }),
     [session, loading],
   );

@@ -14,6 +14,7 @@ import {
   dayKey,
   formatDayLong,
   formatDayRelative,
+  formatDayShort,
   formatMonthYear,
   formatTime,
   monthGrid,
@@ -64,7 +65,7 @@ export function CalendarPage() {
     offer: true,
   });
   const [dialogOpen, setDialogOpen] = useState(false);
-  const { events, activeProjects, isLoading } = useCalendarEvents({ offers: true });
+  const { events, activeProjects, isLoading, isError, retry } = useCalendarEvents({ offers: true });
   const { remove } = useReminders();
 
   const visible = useMemo(() => events.filter((event) => shown[event.kind]), [events, shown]);
@@ -102,7 +103,7 @@ export function CalendarPage() {
     });
   }
 
-  const title = view === "week" ? `Week of ${formatDayRelative(weekDays(selected)[0]!)}` : formatMonthYear(cursor);
+  const title = view === "week" ? `Week of ${formatDayShort(weekDays(selected)[0]!)}` : formatMonthYear(cursor);
   const periodKey = view === "week" ? dayKey(weekDays(selected)[0]!) : `${cursor.getFullYear()}-${cursor.getMonth()}`;
 
   return (
@@ -127,6 +128,15 @@ export function CalendarPage() {
           </Button>
         </div>
       </header>
+
+      {isError ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-danger-bg px-4 py-3 text-sm font-bold text-danger-ink">
+          Some dates did not load, so this calendar may be missing deadlines or payouts.
+          <Button size="sm" variant="outline" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
 
       <motion.div
         className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]"
@@ -170,6 +180,12 @@ export function CalendarPage() {
               value={view}
               onChange={(next) => {
                 setDirection(0);
+                // Keep both views on the same stretch of time: the week shown is in the
+                // month you were looking at, and the month is the one the week is in.
+                if (next === "week" && (selected.getFullYear() !== cursor.getFullYear() || selected.getMonth() !== cursor.getMonth())) {
+                  setSelected(new Date(cursor.getFullYear(), cursor.getMonth(), 1));
+                }
+                if (next === "month") setCursor(new Date(selected.getFullYear(), selected.getMonth(), 1));
                 setView(next);
               }}
               options={[

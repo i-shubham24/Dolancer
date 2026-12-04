@@ -1,16 +1,15 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
-import { fetchMyCountry } from "./api";
+import { destinationAfterSignIn } from "./api";
 import { safeNext } from "@/lib/safe-next";
 import { Skeleton } from "@/components/brutal/Skeleton";
 
 /**
  * OAuth landing.
  *
- * The Supabase client is configured with detectSessionInUrl, so it exchanges the
- * PKCE code itself as soon as it loads. This screen waits for that to settle, then
- * routes on whether the account has a country yet.
+ * Waits for the auth session to settle, then routes on whether the account
+ * has set a country yet.
  */
 export function AuthCallbackPage() {
   const { session, loading } = useAuth();
@@ -34,19 +33,9 @@ export function AuthCallbackPage() {
     }
 
     let active = true;
-    fetchMyCountry()
-      .then((country) => {
-        if (!active) return;
-        if (!country) {
-          navigate(`/onboarding/country?next=${encodeURIComponent(next)}`, { replace: true });
-        } else {
-          navigate(next, { replace: true });
-        }
-      })
-      .catch(() => {
-        // A transient read must not strand the doer on a dead screen.
-        if (active) navigate(next, { replace: true });
-      });
+    void destinationAfterSignIn(next).then((to) => {
+      if (active) navigate(to, { replace: true });
+    });
 
     return () => {
       active = false;

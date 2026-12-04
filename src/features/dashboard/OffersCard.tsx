@@ -25,7 +25,7 @@ export function OffersCard({
   atCap?: boolean;
 }) {
   const empty = !unlocked
-    ? "Finish verification and offers that match your skills show here."
+    ? "Finish your setup and offers that match your skills show here."
     : error
       ? "Offers did not load. Open the offers page to try again."
       : "No offers right now. Matching work shows here when a supervisor sends it.";

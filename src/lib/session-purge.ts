@@ -29,3 +29,25 @@ export function purgeUserData(): void {
     }
   }
 }
+
+const OWNER_KEY = "dolancer.owner";
+
+/**
+ * Called on every sign-in. If this device last held another account's data, it is
+ * removed first, and true is returned so the caller reloads with clean stores: closing the tab is the usual way to leave, and that never runs the
+ * sign-out clean-up, so the next person would otherwise inherit drafts, setup
+ * progress and read marks.
+ */
+export function claimDeviceFor(userId: string): boolean {
+  try {
+    const owner = window.localStorage.getItem(OWNER_KEY);
+    window.localStorage.setItem(OWNER_KEY, userId);
+    if (owner && owner !== userId) {
+      purgeUserData();
+      return true;
+    }
+  } catch {
+    // Storage blocked: nothing was kept there to begin with.
+  }
+  return false;
+}

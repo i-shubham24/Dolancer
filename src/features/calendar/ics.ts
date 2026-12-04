@@ -16,15 +16,29 @@ function escapeText(value: string): string {
   return value.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
 }
 
-/** RFC 5545 asks for lines of at most 75 octets, continued with a leading space. */
+const encoder = new TextEncoder();
+
+/**
+ * RFC 5545 asks for lines of at most 75 octets, continued with a leading space. Counted
+ * in UTF-8 bytes, not characters, since Hindi text and the rupee sign take several
+ * bytes each, and split only between whole characters.
+ */
 function fold(line: string): string {
   const parts: string[] = [];
-  let rest = line;
-  while (rest.length > 73) {
-    parts.push(rest.slice(0, 73));
-    rest = rest.slice(73);
+  let current = "";
+  let bytes = 0;
+  for (const char of line) {
+    const size = encoder.encode(char).length;
+    // The first line may hold 75 bytes; the rest lose one to the leading space.
+    if (bytes + size > (parts.length === 0 ? 75 : 74)) {
+      parts.push(current);
+      current = "";
+      bytes = 0;
+    }
+    current += char;
+    bytes += size;
   }
-  parts.push(rest);
+  parts.push(current);
   return parts.join("\r\n ");
 }
 
@@ -55,7 +69,8 @@ export function buildIcs(events: CalendarEvent[], origin: string): string {
   }
 
   lines.push("END:VCALENDAR");
-  return lines.join("\r\n");
+  // Every line, the last included, ends with CRLF.
+  return `${lines.join("\r\n")}\r\n`;
 }
 
 export function downloadIcs(events: CalendarEvent[]): number {
@@ -68,6 +83,7 @@ export function downloadIcs(events: CalendarEvent[]): number {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  // Revoking straight away can cancel the download in some browsers.
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return count;
 }
