@@ -12,29 +12,38 @@ interface ProfileDto {
   full_name?: string | null;
   whatsapp?: string | null;
   country?: string | null;
+  availability?: "available" | "busy" | "away";
   available?: boolean;
 }
 
-export async function fetchProfile(): Promise<ProfileRow> {
-  if (isDemo()) return demoRespond(() => demo.profile);
+export async function fetchProfile(): Promise<ProfileRow & { availability?: "available" | "busy" | "away" }> {
+  if (isDemo()) {
+    return demoRespond(() => ({
+      ...demo.profile,
+      availability: demo.profile.available ? "available" : "busy",
+    }));
+  }
 
   const row = await api.get<ProfileDto>("/doer/profile");
+  const availability = row?.availability ?? (row?.available === false ? "busy" : "available");
   return {
     full_name: row?.fullName ?? row?.full_name ?? null,
     whatsapp: row?.whatsapp ?? null,
     country: row?.country ?? null,
-    available: row?.available ?? true,
+    available: availability === "available",
+    availability,
   };
 }
 
-export async function setAvailability(available: boolean): Promise<void> {
+export async function setAvailability(next: "available" | "busy" | "away" | boolean): Promise<void> {
+  const availability = typeof next === "boolean" ? (next ? "available" : "busy") : next;
   if (isDemo()) {
     return demoRespond(() => {
-      demo.profile.available = available;
+      demo.profile.available = availability === "available";
     });
   }
 
-  await api.put("/doer/availability", { available });
+  await api.put("/doer/availability", { availability });
 }
 
 /** Active work, delegated to the work feature so the mapping lives in one place. */

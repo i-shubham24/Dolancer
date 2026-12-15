@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
-import { Mail, Clock, Scale, LifeBuoy } from "lucide-react";
+import { Mail, Clock, Scale, LifeBuoy, Building2, MessageCircle } from "lucide-react";
 import { StitchBadge, StitchCard } from "@/components/stitch/StitchPrimitives";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/providers/AuthProvider";
@@ -97,6 +97,10 @@ export function ContactPage() {
             </span>
             <h2 className="mt-4 text-lg font-extrabold tracking-[-0.03em]">When we are around</h2>
             <p className="mt-2 text-sm font-bold">{CONTACT.hours}</p>
+            <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2">
+              <MessageCircle className="h-3.5 w-3.5 text-[#0a65c0]" aria-hidden="true" />
+              Urgent WhatsApp: {CONTACT.whatsapp}
+            </p>
             <p className="mt-3 text-xs leading-relaxed text-ink-2">
               Anything about a project you are actively working on is best raised with your
               supervisor in that project's thread. They will see it soonest.
@@ -119,6 +123,17 @@ export function ContactPage() {
               <Mail className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               {CONTACT.grievanceEmail}
             </a>
+          </StitchCard>
+
+          <StitchCard className="p-6">
+            <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#e8f1fa] text-[#0a65c0]">
+              <Building2 className="h-5 w-5" aria-hidden="true" />
+            </span>
+            <h2 className="mt-4 text-lg font-extrabold tracking-[-0.03em]">Operating entity</h2>
+            <p className="mt-2 text-sm font-bold">{CONTACT.operator}</p>
+            <p className="mt-1 text-xs leading-relaxed text-ink-2">
+              {CONTACT.address} · CIN: {CONTACT.cin}
+            </p>
           </StitchCard>
         </div>
       </div>

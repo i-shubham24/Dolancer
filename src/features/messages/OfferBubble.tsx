@@ -45,7 +45,7 @@ export function OfferBubble({ offerId }: { offerId: string }) {
   if (!offer) {
     return (
       <div className="w-[min(300px,85%)] rounded-2xl bg-white/70 px-3.5 py-3 text-[12.5px] font-bold text-ink-muted ring-1 ring-ink/[0.05]">
-        {state === "paused"
+        {state === "busy" || state === "away"
           ? "Switch to Available to open this offer."
           : "This offer is no longer open."}
       </div>

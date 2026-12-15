@@ -12,7 +12,7 @@ import { ScrollRevealController } from "@/components/common/ScrollEnhancements";
 const NAV = [
   { to: "/", label: "Home" },
   { to: "/how-it-works", label: "How it works" },
-  { to: "/#testimonials", label: "Reviews", hash: "#testimonials" },
+  { to: "/#how-money-works", label: "How pay works", hash: "#how-money-works" },
   { to: "/contact", label: "Contact" },
 ];
 

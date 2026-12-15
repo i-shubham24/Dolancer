@@ -175,10 +175,20 @@ export function Conversation({
           </div>
         ) : (
           items.map((message) => {
-            const mine = message.authorId === user?.id;
+            const mine =
+              typeof message.isOwn === "boolean"
+                ? message.isOwn
+                : Boolean(user?.id && message.authorId === user.id);
+            const isSystem = message.kind === "system" || message.senderRole === "system";
+            const pending = mine && message.state === "pending";
             const held = mine && message.state === "held";
             const removed = mine && message.state === "removed";
-            const why = message.heldReason === "identity_reveal" ? "personal details about you" : "contact details";
+            const why =
+              message.heldReason === "identity_reveal"
+                ? "personal details about you"
+                : message.heldReason === "screening_unavailable"
+                  ? "the message check was unavailable, so a supervisor will clear it"
+                  : "contact details";
             const files = (attachments.data ?? []).filter((file) => file.messageId === message.id);
             const day = formatDayRelative(new Date(message.createdAt));
             const showDay = day !== lastDay;
@@ -188,16 +198,25 @@ export function Conversation({
                 {showDay ? (
                   <p className="my-3 text-center text-[10.5px] font-bold uppercase tracking-[0.08em] text-ink-3">{day}</p>
                 ) : null}
+                {isSystem ? (
+                  <div className="my-2 flex items-center gap-3 px-2" role="note">
+                    <span className="h-px flex-1 bg-line-subtle" aria-hidden="true" />
+                    <p className="text-center text-[11px] font-bold uppercase tracking-[0.06em] text-ink-3">
+                      {message.body}
+                    </p>
+                    <span className="h-px flex-1 bg-line-subtle" aria-hidden="true" />
+                  </div>
+                ) : (
                 <div className={cn("flex flex-col gap-2", mine ? "items-end" : "items-start")}>
                   {!mine && message.senderLabel ? (
                     <span className="px-1 text-[10.5px] font-bold text-ink-3">{message.senderLabel}</span>
                   ) : null}
                   <div
                     className={cn(
-                      "max-w-[85%] rounded-2xl px-3.5 py-2.5 @xl:max-w-[70%]",
+                      "max-w-[85%] rounded-2xl px-3.5 py-2.5 transition-opacity duration-400 @xl:max-w-[70%]",
                       mine ? "rounded-br-md bg-primary text-inverse" : "rounded-bl-md bg-white text-ink ring-1 ring-ink/[0.05]",
-                      (held || removed) && "opacity-60",
-                      removed && "line-through",
+                      (pending || held) && "opacity-60",
+                      removed && "line-through opacity-35",
                     )}
                   >
                     <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">{message.body}</p>
@@ -219,17 +238,22 @@ export function Conversation({
                       {formatTime(new Date(message.createdAt))}
                     </p>
                   </div>
-                  {held ? (
+                  {pending ? (
+                    <p className="max-w-[85%] px-1 text-right text-[11px] font-semibold italic text-ink-3">
+                      Checking before delivery...
+                    </p>
+                  ) : held ? (
                     <p className="max-w-[85%] px-1 text-right text-[11px] font-semibold text-warning-ink">
-                      Not sent yet. It may share {why}, so your supervisor is checking it.
+                      Blocked for review ({why}). Only you and your supervisor can see this.
                     </p>
                   ) : removed ? (
                     <p className="max-w-[85%] px-1 text-right text-[11px] font-semibold text-danger-ink">
-                      Not sent. Your supervisor removed it because it shared {why}.
+                      Not sent. Removed by your supervisor.
                     </p>
                   ) : null}
                   {message.offerId && renderOffer ? renderOffer(message.offerId) : null}
                 </div>
+                )}
               </div>
             );
           })

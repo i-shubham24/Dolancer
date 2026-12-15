@@ -19,12 +19,16 @@ import { fetchTickets, openTicket, TICKET_CATEGORIES } from "./api";
 import { STATUS_TONE, topicOf } from "./topics";
 import { cleanText } from "@/lib/input-safety";
 import { supportTicketSchema, TICKET_LIMITS } from "@/lib/validations";
+import { useProjects } from "@/features/work/queries";
+import { taskTitle } from "@/lib/task-title";
+import { Select } from "@/components/ui/Select";
 
 export function TicketsPage() {
   const reduceMotion = useReducedMotion();
   const [composing, setComposing] = useState(false);
   const [subject, setSubject] = useState("");
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0].id);
+  const [projectId, setProjectId] = useState<string>("");
   const [body, setBody] = useState("");
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   // Honeypot. Humans never see it; bots fill it, and a filled field gets a
@@ -34,10 +38,20 @@ export function TicketsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const tickets = useQuery({ queryKey: qk.tickets.list(), queryFn: fetchTickets });
+  const activeProjects = useProjects("active");
+  const closedProjects = useProjects("closed");
+  const projectOptions = [
+    { value: "", label: "No specific project" },
+    ...[...(activeProjects.data ?? []), ...(closedProjects.data ?? [])].map((project) => ({
+      value: project.id,
+      label: `${taskTitle(project)} (${project.id.slice(0, 8)})`,
+    })),
+  ];
 
   const reset = () => {
     setComposing(false);
     setSubject("");
+    setProjectId("");
     setBody("");
     setWebsite("");
   };
@@ -66,7 +80,16 @@ export function TicketsPage() {
       return;
     }
     if (!valid.success) return;
-    create.mutate({ subject: valid.data.subject, category, body: valid.data.body });
+    const selectedProject = [...(activeProjects.data ?? []), ...(closedProjects.data ?? [])].find(
+      (item) => item.id === projectId,
+    );
+    create.mutate({
+      subject: valid.data.subject,
+      category,
+      body: valid.data.body,
+      projectId: selectedProject?.id,
+      projectTitle: selectedProject ? taskTitle(selectedProject) : undefined,
+    });
   }
 
   function startWith(topic: string) {
@@ -136,6 +159,17 @@ export function TicketsPage() {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="ticket-project" className="text-xs text-ink-2">Project reference (optional)</Label>
+                <Select
+                  id="ticket-project"
+                  value={projectId}
+                  onChange={setProjectId}
+                  options={projectOptions}
+                  className="h-auto w-full justify-between rounded-xl border border-line-card bg-surface px-4 py-[11px] text-sm font-medium shadow-soft-sm"
+                />
               </div>
 
               <div className="space-y-1.5">

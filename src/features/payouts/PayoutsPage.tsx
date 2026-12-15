@@ -3,18 +3,20 @@ import { Link } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Download, Landmark, Lock, Plus, Wallet } from "lucide-react";
+import { Download, FileText, Landmark, Lock, Plus, Wallet } from "lucide-react";
 import { CARD, cardMotion, gridMotion } from "@/components/app/card-styles";
 import { PageHeader } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/cn";
+import { isDemo } from "@/lib/demo-data";
 import { qk } from "@/lib/query-keys";
 import { formatPaise } from "@/lib/paise";
 import { formatDateTime } from "@/lib/datetime";
 import { fyLabel, fyOptions, inFinancialYear } from "@/lib/fy";
 import { taskTitle } from "@/lib/task-title";
 import { toUserError } from "@/lib/user-error";
+import { fetchEarningsStatementCsv, fetchTdsCertificates } from "@/features/earnings/api";
 import { useActiveProjects, useEarningsSummary } from "@/features/dashboard/queries";
 import { useProjects } from "@/features/work/queries";
 import { AddMethodDialog } from "./AddMethodDialog";
@@ -69,11 +71,13 @@ const STATEMENT_DATE = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month:
 
 function downloadStatement(payouts: Payout[], titles: Map<string, string>) {
   const rows = [
-    ["Approved", "Task", "Amount (INR, before tax)", "Status", "Sent to", "UTR"],
+    ["Approved", "Task", "Gross (INR)", "Section 194J TDS (INR)", "Net Paid (INR)", "Status", "Sent to", "UTR"],
     ...payouts.map((payout) => [
       STATEMENT_DATE.format(new Date(payout.approvedAt)),
       titles.get(payout.projectId) ?? "A finished task",
-      (payout.amountPaise / 100).toFixed(2),
+      (payout.grossPaise / 100).toFixed(2),
+      (payout.tdsPaise / 100).toFixed(2),
+      (payout.netPaise / 100).toFixed(2),
       STATUS[payout.status].label,
       payout.methodName,
       payout.utr ?? "",
@@ -212,6 +216,10 @@ export function PayoutsPage() {
   const earnings = useEarningsSummary();
   const active = useActiveProjects();
   const closed = useProjects("closed");
+  const tdsCerts = useQuery({
+    queryKey: ["earnings", "tds-certificates"],
+    queryFn: fetchTdsCertificates,
+  });
 
   // When a payout on its way lands, the earnings totals change too.
   const sendingCount = (payouts.data ?? []).filter((payout) => payout.status === "sending").length;
@@ -261,14 +269,34 @@ export function PayoutsPage() {
       ? "bank"
       : null;
 
+  async function handleDownloadStatement() {
+    const firstYear = years[0];
+    const selectedFy = fy !== "all" ? fyLabel(Number(fy)) : firstYear !== undefined ? fyLabel(firstYear) : "";
+    if (!isDemo() && selectedFy) {
+      try {
+        const blob = await fetchEarningsStatementCsv(selectedFy);
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `dolancer-statement-fy-${selectedFy}.pdf`;
+        link.click();
+        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      } catch {
+        // Fallback to local itemised CSV if server PDF endpoint is not live yet.
+      }
+    }
+    downloadStatement(visible.length > 0 ? visible : list, titles);
+  }
+
   return (
     <div>
       <PageHeader
         back={{ to: "/dashboard?view=earnings", label: "Earnings" }}
         title="Payouts"
-        sub="Your pay is sent as soon as your supervisor approves the work."
+        sub="Releases within 24 hours of client approval, or after 14 days if the client does not respond."
         actions={
-          <Button variant="outline" size="sm" disabled={list.length === 0} onClick={() => downloadStatement(list, titles)}>
+          <Button variant="outline" size="sm" disabled={list.length === 0} onClick={() => void handleDownloadStatement()}>
             <Download className="h-4 w-4" aria-hidden="true" />
             Download statement
           </Button>
@@ -334,7 +362,7 @@ export function PayoutsPage() {
               Earnings & Payout Breakdown
             </h2>
             <p className="mb-2 text-xs font-semibold text-ink-muted">
-              Section 194J TDS (10% over ₹30,000 threshold) credited to your PAN.
+              Section 194J TDS (10% on total financial-year payments over ₹50,000) credited to your PAN.
             </p>
             {[
               { label: "Available / Released Balance", value: availableBalance, loading: payouts.isLoading || earnings.isLoading },
@@ -354,6 +382,52 @@ export function PayoutsPage() {
                 )}
               </div>
             ))}
+            <p className="mt-2 rounded-2xl bg-panel/60 px-3.5 py-2.5 text-xs font-semibold text-ink-2">
+              {earnings.data?.balances?.pendingExplanation ??
+                "Pending payouts cover delivered work waiting on approval. They move to Available within 24 hours of approval, or 14 days after delivery if the client is silent."}
+            </p>
+          </motion.section>
+
+          <motion.section variants={cardMotion} className={cn(CARD, "gap-3")} aria-labelledby="tds-certs">
+            <div>
+              <h2 id="tds-certs" className="text-[16px] font-extrabold tracking-[-0.02em]">
+                Quarterly TDS certificates
+              </h2>
+              <p className="text-xs font-semibold text-ink-muted">Form 16A certificates for deducted Section 194J TDS</p>
+            </div>
+            {tdsCerts.isLoading ? (
+              <div className="skeleton h-14 w-full rounded-2xl" />
+            ) : (tdsCerts.data ?? []).length === 0 ? (
+              <p className="rounded-2xl bg-panel/60 px-3.5 py-3 text-xs font-semibold text-ink-muted">
+                No quarterly certificates issued yet for your account. Certificates appear here after quarterly filing.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {(tdsCerts.data ?? []).map((cert) => (
+                  <li key={cert.id} className="flex items-center justify-between gap-3 rounded-2xl bg-panel/60 px-3.5 py-2.5">
+                    <div className="flex items-center gap-2.5">
+                      <FileText className="h-4 w-4 text-primary" aria-hidden="true" />
+                      <span className="text-xs font-extrabold">
+                        FY {cert.fy} {cert.quarter ?? ""}
+                      </span>
+                    </div>
+                    {cert.downloadUrl ? (
+                      <a
+                        href={cert.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-primary hover:underline"
+                      >
+                        <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                        Download
+                      </a>
+                    ) : (
+                      <span className="text-[11px] font-semibold text-ink-muted">Pending</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
           </motion.section>
         </div>
 
@@ -418,8 +492,10 @@ export function PayoutsPage() {
                           <span className="mt-1 line-clamp-2 block text-[14px] font-extrabold sm:truncate">{titles.get(payout.projectId) ?? "A finished task"}</span>
                         </span>
                         <span className="row-span-2 text-right">
-                          <span className="block text-[16px] font-extrabold tabular-nums">{formatPaise(payout.amountPaise)}</span>
-                          <span className="block text-[11.5px] font-semibold text-ink-muted">before tax</span>
+                          <span className="block text-[16px] font-extrabold tabular-nums">{formatPaise(payout.netPaise)} net</span>
+                          <span className="block text-[11.5px] font-semibold tabular-nums text-ink-muted">
+                            Gross {formatPaise(payout.grossPaise)} · TDS {formatPaise(payout.tdsPaise)}
+                          </span>
                         </span>
                         <span className="min-w-0 break-words text-xs font-semibold text-ink-muted">{payoutMeta(payout)}</span>
                       </Link>

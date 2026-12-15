@@ -1,8 +1,9 @@
 import { ApiError, api, type RpcResult } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
-import { demoClaim, demoPoolView, demoRespond, isDemo } from "@/lib/demo-data";
+import { demo, demoClaim, demoPoolView, demoRespond, isDemo } from "@/lib/demo-data";
+import { TERMS_VERSION } from "@/features/auth/api";
 import type { ProjectStatus } from "@/types/database";
-import type { PoolOffer } from "@/types/domain";
+import type { PoolAttachment, PoolOffer } from "@/types/domain";
 
 export type PoolSort = "newest" | "payout" | "deadline";
 
@@ -16,18 +17,24 @@ interface OfferOrPoolDto {
   id: string;
   projectId?: string;
   listingId?: string;
+  poolListingId?: string;
   offerId?: string | null;
   category?: string;
   discipline?: string;
-  status?: ProjectStatus;
+  subCategory?: string | null;
+  partName?: string | null;
+  status?: string;
   payoutInrMinor?: number | string | null;
   doerPayoutPaise?: number | string | null;
   payoutPaise?: number | string | null;
+  deadlineUtc?: string | null;
   deadlineAt?: string | null;
   deliveryAt?: string | null;
   createdAt: string;
   doerBrief?: string | null;
   brief?: string | null;
+  attachments?: Array<{ id: string; fileName?: string; filename?: string }>;
+  supervisor?: { firstName?: string | null } | null;
   expiresAt?: string | null;
   offerExpiresAt?: string | null;
   scopeNote?: string | null;
@@ -35,21 +42,58 @@ interface OfferOrPoolDto {
   source?: "offer" | "open_pool";
 }
 
-function mapOfferDto(row: OfferOrPoolDto, defaultSource: "offer" | "open_pool"): PoolOffer {
+function mapOfferStatus(raw: string | undefined): ProjectStatus {
+  const normalized = (raw ?? "").trim().toLowerCase();
+  switch (normalized) {
+    case "accepted":
+    case "in_progress":
+      return "in_progress";
+    case "in_review":
+      return "in_review";
+    case "delivered":
+      return "delivered";
+    case "completed":
+    case "approved":
+      return "approved";
+    case "declined":
+    case "expired":
+    case "withdrawn":
+    case "cancelled":
+    case "removed":
+      return "cancelled";
+    case "offered":
+    case "claimed":
+      return "claimed";
+    case "quoted":
+      return "quoted";
+    default:
+      return "paid";
+  }
+}
+
+export function mapOfferDto(row: OfferOrPoolDto, defaultSource: "offer" | "open_pool"): PoolOffer {
   const payout = row.payoutInrMinor ?? row.doerPayoutPaise ?? row.payoutPaise ?? 0;
+  const attachments: PoolAttachment[] | undefined = row.attachments?.map((att) => ({
+    id: att.id,
+    fileName: att.fileName ?? att.filename ?? "Attachment",
+  }));
+
   return {
-    id: row.projectId ?? row.id,
-    category: row.category ?? row.discipline ?? "General",
-    status: row.status ?? "paid",
+    id: row.projectId ?? row.poolListingId ?? row.id,
+    category: row.discipline ?? row.category ?? "General",
+    subCategory: row.subCategory ?? null,
+    status: mapOfferStatus(row.status),
     payoutPaise: toPaise(payout),
-    deliveryAt: row.deadlineAt ?? row.deliveryAt ?? null,
+    deliveryAt: row.deadlineUtc ?? row.deadlineAt ?? row.deliveryAt ?? null,
     createdAt: row.createdAt,
     brief: row.doerBrief ?? row.brief ?? null,
+    attachments,
+    supervisorFirstName: row.supervisor?.firstName ?? null,
     offerId: defaultSource === "offer" ? (row.offerId ?? row.id) : (row.offerId ?? null),
-    offerExpiresAt: row.expiresAt ?? row.offerExpiresAt ?? null,
-    scopeNote: row.scopeNote ?? null,
+    offerExpiresAt: row.offerExpiresAt ?? row.expiresAt ?? null,
+    scopeNote: row.scopeNote ?? row.partName ?? null,
     source: row.source ?? defaultSource,
-    termsVersion: row.termsVersion ?? "v1.0",
+    termsVersion: row.termsVersion ?? TERMS_VERSION,
   };
 }
 
@@ -63,10 +107,6 @@ function sortOffers(offers: PoolOffer[], sort: PoolSort): PoolOffer[] {
   return copy.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-/**
- * Combines direct supervisor-sent offers (`GET /api/v1/doer/offers`) and open-pool
- * listings (`GET /api/v1/doer/pool`), keeping the anonymity boundary structural.
- */
 export async function fetchPool(input: {
   cursor?: string | null;
   sort?: PoolSort;
@@ -83,8 +123,10 @@ export async function fetchPool(input: {
   const qs = query.toString() ? `?${query.toString()}` : "";
 
   const [directRes, poolRes] = await Promise.all([
-    api.get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
-    api.get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/pool${qs}`),
+    api.get<{ items?: OfferOrPoolDto[]; nextCursor?: string | null } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
+    api
+      .get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/pool${qs}`)
+      .catch(() => [] as OfferOrPoolDto[]),
   ]);
 
   const directList = Array.isArray(directRes) ? directRes : (directRes?.items ?? []);
@@ -99,7 +141,7 @@ export async function fetchPool(input: {
   const sorted = sortOffers([...directOffers, ...openPoolOffers], sort);
   return {
     items: sorted.slice(0, PAGE_SIZE),
-    nextCursor: null,
+    nextCursor: Array.isArray(directRes) ? null : (directRes?.nextCursor ?? null),
   };
 }
 
@@ -114,12 +156,13 @@ export type ClaimTarget =
 
 /**
  * Accept a direct offer (`POST /api/v1/doer/offers/:id/accept`) or claim from the open
- * pool (`POST /api/v1/doer/pool/:listingId/claim`). Enforces the 3-project cap (422 AT_CAPACITY).
+ * pool (`POST /api/v1/doer/pool/:listingId/claim`), reconfirming IP assignment and
+ * confidentiality per project (FR-DO-018) and enforcing the 3-project cap (422 AT_CAPACITY).
  */
 export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>> {
   const projectId = typeof target === "string" ? target : target.id;
   const offerId = typeof target === "string" ? null : (target.offerId ?? null);
-  const termsVersion = typeof target === "string" ? "v1.0" : (target.termsVersion ?? "v1.0");
+  const termsVersion = typeof target === "string" ? TERMS_VERSION : (target.termsVersion ?? TERMS_VERSION);
 
   if (isDemo()) {
     return demoRespond(
@@ -130,14 +173,16 @@ export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>
     );
   }
 
+  const acceptPayload = {
+    acceptIpAndConfidentiality: true,
+    termsVersion,
+  };
+
   try {
     if (offerId) {
-      await api.post(`/doer/offers/${encodeURIComponent(offerId)}/accept`, {
-        acceptIpAndConfidentiality: true,
-        termsVersion,
-      });
+      await api.post(`/doer/offers/${encodeURIComponent(offerId)}/accept`, acceptPayload);
     } else {
-      await api.post(`/doer/pool/${encodeURIComponent(projectId)}/claim`, {});
+      await api.post(`/doer/pool/${encodeURIComponent(projectId)}/claim`, acceptPayload);
     }
     return { ok: true, data: true };
   } catch (cause) {
@@ -154,12 +199,16 @@ export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>
   }
 }
 
-/**
- * Decline a direct offer (`POST /api/v1/doer/offers/:id/decline`).
- */
 export async function declineOffer(input: { offerId: string; reason?: string }): Promise<RpcResult<true>> {
   if (isDemo()) {
-    return demoRespond((): RpcResult<true> => ({ ok: false, kind: "rejected", message: "Declining is not available in the demo." }));
+    return demoRespond((): RpcResult<true> => {
+      const before = demo.pool.length;
+      demo.pool = demo.pool.filter((entry) => entry.offerId !== input.offerId && entry.id !== input.offerId);
+      demo.invites = demo.invites.filter((inv) => inv.offerId !== input.offerId);
+      return demo.pool.length < before
+        ? { ok: true, data: true }
+        : { ok: false, kind: "rejected", message: DECLINE_REJECTED };
+    });
   }
 
   try {

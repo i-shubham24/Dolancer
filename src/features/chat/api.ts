@@ -22,16 +22,20 @@ export interface ChatMessage {
   body: string;
   createdAt: string;
   offerId?: string | null;
+  kind?: "message" | "system";
+  isOwn?: boolean;
+  senderRole?: "client" | "coordinator" | "supervisor" | "expert" | "support" | "system" | string | null;
+  doerCode?: string | null;
   senderLabel?: string | null;
   status?: BackendMessageStatus;
-  /** UI state normalized from status ("delivered" | "held" | "removed"). */
-  state?: "delivered" | "approved" | "held" | "removed";
+  /** UI state normalized from status ("pending" | "delivered" | "held" | "removed"). */
+  state?: "pending" | "delivered" | "approved" | "held" | "removed";
   heldReason?: "contact_details" | "identity_reveal" | string | null;
   attachments?: ChatAttachment[];
 }
 
 export interface SendResult {
-  state: "delivered" | "held";
+  state: "pending" | "delivered" | "held";
   heldReason?: "contact_details" | "identity_reveal" | string | null;
 }
 
@@ -60,10 +64,19 @@ interface AttachmentDto {
   createdAt?: string;
 }
 
+interface InternalSenderDto {
+  role?: string | null;
+  label?: string | null;
+  isOwn?: boolean;
+  doerCode?: string | null;
+}
+
 interface InternalMessageDto {
   id: string;
   authorId?: string;
   senderId?: string;
+  kind?: "message" | "system";
+  sender?: InternalSenderDto | null;
   body: string;
   createdAt: string;
   offerId?: string | null;
@@ -78,9 +91,11 @@ interface InternalMessageDto {
 function normalizeState(dto: InternalMessageDto): ChatMessage["state"] {
   if (dto.state) return dto.state;
   switch (dto.status) {
+    case "sending":
+      return "pending";
     case "in_review":
-      return "held";
     case "blocked":
+      return "held";
     case "removed":
       return "removed";
     default:
@@ -100,14 +115,61 @@ function mapAttachment(projectId: string, messageId: string | null, dto: Attachm
   };
 }
 
-function mapMessage(projectId: string, dto: InternalMessageDto): ChatMessage {
+function resolveSenderLabel(
+  sender: InternalSenderDto | null | undefined,
+  flatRole: string | null | undefined,
+  flatLabel: string | null | undefined,
+  isOwn: boolean,
+  kind: "message" | "system",
+): string | null {
+  if (isOwn || kind === "system") return null;
+
+  const role = (sender?.role ?? flatRole ?? "").toLowerCase();
+  const baseLabel = sender?.label ?? flatLabel ?? null;
+
+  if (role === "expert") {
+    const label = baseLabel || "Expert";
+    return sender?.doerCode ? `${label} · ${sender.doerCode}` : label;
+  }
+  if (role === "coordinator" || role === "supervisor") {
+    return baseLabel || "Supervisor";
+  }
+  if (role === "support") {
+    return baseLabel || "Support";
+  }
+  if (role === "client") {
+    // BR-001: never expose client identity even if a payload leaks into an internal view.
+    return "Client";
+  }
+  return baseLabel;
+}
+
+export function mapChatMessage(projectId: string, dto: InternalMessageDto): ChatMessage {
+  const kind: "message" | "system" =
+    dto.kind === "system" || dto.sender?.role === "system" || dto.senderRole === "system"
+      ? "system"
+      : "message";
+  const isOwn = typeof dto.sender?.isOwn === "boolean" ? dto.sender.isOwn : undefined;
+  const senderRole = dto.sender?.role ?? dto.senderRole ?? null;
+  const senderLabel = resolveSenderLabel(
+    dto.sender,
+    dto.senderRole,
+    dto.senderLabel,
+    Boolean(isOwn),
+    kind,
+  );
+
   return {
     id: dto.id,
     authorId: dto.authorId ?? dto.senderId ?? "",
     body: dto.body,
     createdAt: dto.createdAt,
     offerId: dto.offerId ?? null,
-    senderLabel: dto.senderLabel ?? (dto.senderRole === "supervisor" ? "Supervisor" : null),
+    kind,
+    isOwn,
+    senderRole,
+    doerCode: dto.sender?.doerCode ?? null,
+    senderLabel,
     status: dto.status,
     state: normalizeState(dto),
     heldReason: dto.heldReason ?? null,
@@ -143,7 +205,7 @@ export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
   );
   const rows = Array.isArray(res) ? res : (res?.items ?? res?.messages ?? []);
   return rows
-    .map((dto) => mapMessage(projectId, dto))
+    .map((dto) => mapChatMessage(projectId, dto))
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
@@ -157,6 +219,7 @@ export async function sendMessage(
       (demo.messages[projectId] ??= []).push({
         id: demoId("message"),
         authorId: DEMO_USER_ID,
+        isOwn: true,
         body: body.trim(),
         createdAt: new Date().toISOString(),
       });
@@ -173,6 +236,9 @@ export async function sendMessage(
     },
   );
 
+  if (dto?.status === "sending" || dto?.state === "pending") {
+    return { state: "pending" };
+  }
   const isHeld = dto?.status === "in_review" || dto?.state === "held" || dto?.status === "blocked";
   return isHeld
     ? { state: "held", heldReason: dto?.heldReason ?? null }

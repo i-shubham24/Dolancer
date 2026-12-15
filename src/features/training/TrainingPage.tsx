@@ -24,7 +24,7 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
   const share = total === 0 ? 100 : (done / total) * 100;
   const radius = 40;
   return (
-    <span className="relative flex h-[96px] w-[96px] shrink-0 items-center justify-center" role="img" aria-label={`${done} of ${total} required modules done`}>
+    <span className="relative flex h-[96px] w-[96px] shrink-0 items-center justify-center" role="img" aria-label={`${done} of ${total} recommended modules done`}>
       <svg viewBox="0 0 100 100" className="absolute inset-0 -rotate-90" aria-hidden="true">
         <circle cx="50" cy="50" r={radius} fill="none" stroke="rgba(255,255,255,0.22)" strokeWidth="11" />
         {share > 0 ? (

@@ -7,16 +7,22 @@ import type { DoerProject, WorkBucket } from "@/types/domain";
 
 interface DoerProjectDto {
   id: string;
+  projectId?: string;
   category?: string;
   discipline?: string;
-  doerStatus?: DoerProjectStatus;
-  status?: ProjectStatus;
+  doerStatus?: DoerProjectStatus | string;
+  projectStatus?: string;
+  status?: ProjectStatus | string;
+  started?: boolean;
   createdAt: string;
   updatedAt: string;
   workingLink?: string | null;
   workingDocUrl?: string | null;
+  stageNote?: string | null;
+  progressPercent?: number | null;
   progressPct?: number | null;
   supervisorId?: string | null;
+  supervisor?: { firstName?: string | null } | null;
   qcBounceCount?: number | null;
   lastBounceReason?: string | null;
   payoutInrMinor?: string | number | null;
@@ -24,6 +30,7 @@ interface DoerProjectDto {
   payoutPaise?: string | number | null;
   doerBrief?: string | null;
   brief?: string | null;
+  deadlineUtc?: string | null;
   deadlineAt?: string | null;
   deliveryAt?: string | null;
   userRevisionReason?: string | null;
@@ -31,52 +38,102 @@ interface DoerProjectDto {
   userRevisionCount?: number | null;
   revisionCount?: number | null;
   partSubmittedAt?: string | null;
+  rating?: number | null;
+  ratingComment?: string | null;
 }
 
-function mapDoerStatus(doerStatus?: DoerProjectStatus, fallback?: ProjectStatus): ProjectStatus {
-  if (!doerStatus) return fallback ?? "paid";
-  switch (doerStatus) {
-    case "not_started":
+function mapProjectStatusString(raw: string | undefined): ProjectStatus | null {
+  const normalized = (raw ?? "").trim().toLowerCase();
+  switch (normalized) {
+    case "draft":
+    case "awaiting_quote":
+      return "quoted";
+    case "awaiting_payment":
+      return "claimed";
+    case "submitted":
+      return "submitted";
+    case "claimed":
+      return "claimed";
+    case "quoted":
+      return "quoted";
+    case "paid":
       return "paid";
     case "in_progress":
-    case "changes_requested":
       return "in_progress";
-    case "submitted":
+    case "in_review":
       return "in_review";
-    case "awaiting_client":
+    case "delivered":
       return "delivered";
     case "approved":
+    case "completed":
       return "approved";
     case "cancelled":
     case "removed":
       return "cancelled";
     default:
-      return fallback ?? "paid";
+      return null;
   }
 }
 
+function mapDoerStatus(
+  doerStatus?: DoerProjectStatus | string,
+  projectStatus?: string,
+  started?: boolean,
+): ProjectStatus {
+  const normalized = (doerStatus ?? "").trim().toLowerCase();
+  if (normalized) {
+    switch (normalized) {
+      case "not_started":
+        return "paid";
+      case "in_progress":
+      case "changes_requested":
+        return "in_progress";
+      case "submitted":
+        return "in_review";
+      case "awaiting_client":
+        return "delivered";
+      case "approved":
+      case "completed":
+        return "approved";
+      case "cancelled":
+      case "removed":
+        return "cancelled";
+      default:
+        break;
+    }
+  }
+  const mappedProject = mapProjectStatusString(projectStatus);
+  if (mappedProject === "in_progress" && started === false) return "paid";
+  return mappedProject ?? "in_progress";
+}
+
 export function mapProject(row: DoerProjectDto): DoerProject {
-  const status = mapDoerStatus(row.doerStatus, row.status);
+  const status = mapDoerStatus(row.doerStatus, row.projectStatus ?? row.status, row.started);
   const revisionCount = row.userRevisionCount ?? row.revisionCount ?? 0;
-  const qcBounceCount = row.qcBounceCount ?? (row.doerStatus === "changes_requested" && revisionCount === 0 ? 1 : 0);
+  const normalizedDoerStatus = (row.doerStatus ?? "").toString().trim().toLowerCase();
+  const qcBounceCount =
+    row.qcBounceCount ?? (normalizedDoerStatus === "changes_requested" && revisionCount === 0 ? 1 : 0);
 
   return {
     id: row.id,
-    category: row.category ?? row.discipline ?? "General",
+    category: row.discipline ?? row.category ?? "General",
     status,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
-    progressPct: row.progressPct ?? 0,
+    stageNote: row.stageNote ?? null,
+    progressPct: row.progressPercent ?? row.progressPct ?? 0,
     supervisorId: row.supervisorId ?? null,
     qcBounceCount,
     lastBounceReason: row.lastBounceReason ?? null,
     payoutPaise: toPaise(row.payoutInrMinor ?? row.doerPayoutPaise ?? row.payoutPaise),
     brief: row.doerBrief ?? row.brief ?? null,
-    deliveryAt: row.deadlineAt ?? row.deliveryAt ?? null,
+    deliveryAt: row.deadlineUtc ?? row.deadlineAt ?? row.deliveryAt ?? null,
     revisionReason: row.userRevisionReason ?? row.revisionReason ?? null,
     revisionCount,
     partSubmittedAt: row.partSubmittedAt ?? null,
+    rating: row.rating ?? null,
+    ratingComment: row.ratingComment ?? null,
   };
 }
 
@@ -105,7 +162,21 @@ export async function fetchProject(projectId: string): Promise<DoerProject | nul
 
   try {
     const row = await api.get<DoerProjectDto>(`/doer/projects/${encodeURIComponent(projectId)}`);
-    return row ? mapProject(row) : null;
+    if (!row) return null;
+    const mapped = mapProject(row);
+    // Dedicated working-link fetch if the base project response omits it (PRD BR-011 vs 10.5).
+    if (!mapped.workingDocUrl && mapped.status !== "cancelled") {
+      try {
+        const linkRes = await api.get<{ workingLink?: string | null; workingDocUrl?: string | null }>(
+          `/doer/projects/${encodeURIComponent(projectId)}/working-link`,
+        );
+        const link = linkRes?.workingLink ?? linkRes?.workingDocUrl ?? null;
+        if (link) mapped.workingDocUrl = link;
+      } catch {
+        // Optional endpoint may not be live yet.
+      }
+    }
+    return mapped;
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 404) return null;
     throw cause;
@@ -188,24 +259,28 @@ export async function submitForReview(projectId: string): Promise<RpcResult<true
   );
 }
 
-/** Update work progress note/percentage (`PUT /api/v1/doer/projects/:id/stage-note`). */
-export async function setProgress(
+/** Save a short stage note for active work (`PUT /api/v1/doer/projects/:id/stage-note`). */
+export async function saveStageNote(
   projectId: string,
-  pct: number,
+  note: string,
 ): Promise<RpcResult<true>> {
-  const clamped = Number.isFinite(pct) ? Math.max(0, Math.min(100, Math.round(pct))) : 0;
+  const cleaned = note.trim().slice(0, 160);
+  if (!cleaned) {
+    return { ok: false, kind: "rejected", message: "Write a short stage note before saving." };
+  }
   if (isDemo()) {
     return demoTransition(
       projectId,
       ["in_progress", "in_review"],
       (project) => {
-        project.progressPct = clamped;
+        project.stageNote = cleaned;
+        project.progressPct = Math.max(project.progressPct || 0, 50);
       },
       REJECTED.progress,
     );
   }
   return callProjectAction(
-    () => api.put(`/doer/projects/${encodeURIComponent(projectId)}/stage-note`, { progressPct: clamped }),
+    () => api.put(`/doer/projects/${encodeURIComponent(projectId)}/stage-note`, { note: cleaned }),
     REJECTED.progress,
   );
 }

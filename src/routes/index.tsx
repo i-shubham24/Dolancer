@@ -98,10 +98,6 @@ const TicketsPage = lazyWithRetry(() =>
 const TicketPage = lazyWithRetry(() =>
   import("@/features/tickets/TicketPage").then((m) => ({ default: m.TicketPage })),
 );
-// Hidden from navigation on purpose. Direct URL only, role-gated inside.
-const AdminPage = lazyWithRetry(() =>
-  import("@/features/admin/AdminPage").then((m) => ({ default: m.AdminPage })),
-);
 
 function layout(node: React.ReactNode) {
   return <Suspense fallback={<div className="min-h-dvh bg-canvas" aria-busy="true" />}>{node}</Suspense>;
@@ -192,7 +188,6 @@ export const router = createBrowserRouter([
       { path: "/refer", element: page(<ReferPage />) },
       { path: "/tickets", element: page(<TicketsPage />) },
       { path: "/tickets/:id", element: page(<TicketPage />) },
-      { path: "/admin", element: page(<AdminPage />) },
     ],
   },
 ]);

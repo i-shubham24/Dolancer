@@ -24,6 +24,7 @@ export interface EarningsBalances {
   availableInrMinor: number;
   pendingInrMinor: number;
   lifetimePaidInrMinor: number;
+  pendingExplanation?: string;
 }
 
 export interface EarningsSummary {
@@ -34,14 +35,22 @@ export interface EarningsSummary {
   fy?: string;
 }
 
+export interface PoolAttachment {
+  id: string;
+  fileName: string;
+}
+
 export interface PoolOffer {
   id: string;
   category: string;
+  subCategory?: string | null;
   status: ProjectStatus;
   payoutPaise: number;
   deliveryAt: string | null;
   createdAt: string;
   brief: string | null;
+  attachments?: PoolAttachment[];
+  supervisorFirstName?: string | null;
   /** Set for a direct offer from a supervisor; absent for an open-pool project. */
   offerId?: string | null;
   /** When a direct offer runs out (2 hours by default). */
@@ -59,6 +68,7 @@ export interface DoerProject {
   createdAt: string;
   updatedAt: string;
   workingDocUrl: string | null;
+  stageNote?: string | null;
   progressPct: number;
   supervisorId: string | null;
   qcBounceCount: number;
@@ -70,6 +80,8 @@ export interface DoerProject {
   revisionCount: number;
   /** When this doer submitted their part (multi-part projects wait for every part). */
   partSubmittedAt?: string | null;
+  rating?: number | null;
+  ratingComment?: string | null;
 }
 
 export interface PortfolioItem {

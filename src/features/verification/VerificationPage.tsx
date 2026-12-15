@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -25,28 +24,41 @@ import { CardGrid, EmptyPanel, PageHeader } from "@/components/app/page";
 import { TickBox } from "@/components/app/TickBox";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
+import { Select } from "@/components/ui/Select";
 import { Skeleton } from "@/components/brutal/Skeleton";
 import { cn } from "@/lib/cn";
 import { toUserError } from "@/lib/user-error";
 import { qk } from "@/lib/query-keys";
 import { updateProfileBasics } from "@/features/auth/api";
 import { useProfile } from "@/features/dashboard/queries";
+import { UPI_PATTERN } from "@/features/payouts/api";
 import type { KycStatus } from "@/types/database";
-import { IFSC_PATTERN, PAN_PATTERN, fetchKycStatus, prepareIdentityFile, sameName, submitKyc } from "./api";
+import {
+  IFSC_PATTERN,
+  PAN_PATTERN,
+  PHOTO_ID_OPTIONS,
+  fetchKycStatus,
+  prepareIdentityFile,
+  requestVerificationPayoutCode,
+  sameName,
+  submitKyc,
+  type PhotoIdType,
+} from "./api";
 import { NAME_PATTERN, cleanName } from "@/lib/input-safety";
 import { isDemo } from "@/lib/demo-auth";
 
 const STEPS: { id: string; label: string; icon: LucideIcon }[] = [
-  { id: "profile", label: "Profile", icon: UserRound },
-  { id: "pan", label: "PAN card", icon: IdCard },
-  { id: "bank", label: "Bank", icon: Landmark },
+  { id: "identity", label: "Photo ID", icon: IdCard },
+  { id: "pan", label: "PAN card", icon: ShieldCheck },
+  { id: "payout", label: "Bank or UPI", icon: Landmark },
   { id: "review", label: "Review", icon: CheckCircle2 },
 ];
 
-/** A name as on the PAN card: the shared name rule, 3 to 100 characters. */
+const SELECT_CLASS =
+  "flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-line-card bg-surface px-4 text-sm font-medium shadow-soft-sm";
+
 const nameOk = (value: string) => value.length >= 3 && value.length <= 100 && NAME_PATTERN.test(value);
 
-/** Ten digits starting 6 to 9, from whatever the doer typed or had saved. */
 function tenDigits(raw: string | null | undefined): string {
   const digits = (raw ?? "").replace(/\D/g, "");
   return digits.length > 10 ? digits.slice(-10) : digits;
@@ -55,7 +67,6 @@ function tenDigits(raw: string | null | undefined): string {
 const maskPan = (pan: string) => (pan.length === 10 ? `${pan.slice(0, 5)}****${pan.slice(9)}` : pan);
 const maskAccount = (account: string) => (account.length > 4 ? `**** ${account.slice(-4)}` : account);
 
-/** The four steps along the top. Steps already done can be tapped to go back. */
 function Stepper({ step, onJump }: { step: number; onJump: (step: number) => void }) {
   return (
     <ol className="grid grid-cols-4" aria-label="Verification steps">
@@ -69,7 +80,7 @@ function Stepper({ step, onJump }: { step: number; onJump: (step: number) => voi
               disabled={!done}
               onClick={() => onJump(index)}
               aria-current={now ? "step" : undefined}
-              className="flex w-full flex-col items-center gap-2 text-center disabled:cursor-default"
+              className="flex min-h-[44px] w-full flex-col items-center gap-2 text-center disabled:cursor-default"
             >
               <span className="relative flex w-full items-center">
                 <span className={cn("h-1 flex-1 rounded-full", index === 0 ? "bg-transparent" : index <= step ? "bg-primary" : "bg-panel")} />
@@ -92,14 +103,12 @@ function Stepper({ step, onJump }: { step: number; onJump: (step: number) => voi
   );
 }
 
-/** Pick a photo or PDF; images show a preview so the doer can see what they chose. */
 function UploadTile({
   id,
   label,
   hint,
   file,
   error,
-  round = false,
   icon: Icon,
   onPick,
 }: {
@@ -108,7 +117,6 @@ function UploadTile({
   hint: string;
   file: File | null;
   error: string | null;
-  round?: boolean;
   icon: LucideIcon;
   onPick: (file: File | null) => void;
 }) {
@@ -120,15 +128,14 @@ function UploadTile({
       <label
         htmlFor={id}
         className={cn(
-          "flex cursor-pointer items-center gap-4 rounded-2xl p-3.5 transition-colors",
+          "flex min-h-[44px] cursor-pointer items-center gap-4 rounded-2xl p-3.5 transition-colors",
           "has-[+input:focus-visible]:outline-2 has-[+input:focus-visible]:outline-primary",
           error ? "bg-danger-bg" : file ? "bg-success-bg" : "bg-panel/60 hover:bg-panel",
         )}
       >
         <span
           className={cn(
-            "flex shrink-0 items-center justify-center overflow-hidden bg-white",
-            round ? "h-16 w-16 rounded-full" : "h-14 w-20 rounded-xl",
+            "flex h-14 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-white",
             error ? "text-danger-ink" : file ? "text-success-ink" : "text-primary",
           )}
           aria-hidden="true"
@@ -194,7 +201,6 @@ function Field({
   );
 }
 
-/** Where the account stands once details are sent: checking, verified, or try again. */
 function StatusCard({ status }: { status: KycStatus }) {
   const reduceMotion = useReducedMotion();
   const approved = status === "approved";
@@ -214,7 +220,7 @@ function StatusCard({ status }: { status: KycStatus }) {
       <div>
         <h2 className="text-xl font-extrabold tracking-[-0.03em]">{approved ? "You are verified" : "We are checking your details"}</h2>
         <p className="mt-1 text-sm text-ink-2">
-          {approved ? "Your PAN and bank account are confirmed. Payouts can reach you." : "This usually takes a short while. We will let you know here."}
+          {approved ? "Your PAN, government ID and payout account are confirmed." : "QQD reviews your documents and a supervisor completes a short call. Raw ID files are deleted within 30 days of verification."}
         </p>
       </div>
       <ol className="grid w-full max-w-md grid-cols-3 gap-2" aria-label="Progress">
@@ -239,7 +245,7 @@ function StatusCard({ status }: { status: KycStatus }) {
       {approved ? (
         <Button asChild>
           <Link to="/dashboard">
-            Back to your steps
+            Back to your dashboard
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </Button>
@@ -249,9 +255,8 @@ function StatusCard({ status }: { status: KycStatus }) {
 }
 
 /**
- * Verification, one step at a time: profile, PAN card, bank account, then a review
- * before sending. The bank account must be in the same name as the Dolancer profile,
- * which is the name on the PAN card, so payouts go to the person who did the work.
+ * Verification per PRD §10.4 / FR-DO-004:
+ * Government photo ID (Aadhaar/Passport/Driving Licence/Voter ID) + PAN card + Bank or UPI payout details.
  */
 export function VerificationPage() {
   const reduceMotion = useReducedMotion();
@@ -260,8 +265,6 @@ export function VerificationPage() {
   const status = useQuery({
     queryKey: qk.kyc(),
     queryFn: fetchKycStatus,
-    // While it is being checked, look again every few seconds so approval shows at once.
-    // A person reviews it, which takes a while; the demo approves in seconds.
     refetchInterval: (query) => (query.state.data === "submitted" ? (isDemo() ? 3000 : 30_000) : false),
   });
 
@@ -269,8 +272,9 @@ export function VerificationPage() {
   const [direction, setDirection] = useState(1);
   const [seeded, setSeeded] = useState(false);
 
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoIdType, setPhotoIdType] = useState<PhotoIdType>("AADHAAR");
+  const [govIdFile, setGovIdFile] = useState<File | null>(null);
+  const [govIdError, setGovIdError] = useState<string | null>(null);
   const [fullName, setFullName] = useState("");
   const [mobile, setMobile] = useState("");
 
@@ -279,13 +283,16 @@ export function VerificationPage() {
   const [panPhotoError, setPanPhotoError] = useState<string | null>(null);
   const [panNameOk, setPanNameOk] = useState(false);
 
+  const [payoutMethodKind, setPayoutMethodKind] = useState<"bank" | "upi">("bank");
+  const [vpa, setVpa] = useState("");
   const [holder, setHolder] = useState("");
   const [account, setAccount] = useState("");
   const [account2, setAccount2] = useState("");
   const [ifsc, setIfsc] = useState("");
+  const [payoutCode, setPayoutCode] = useState("");
+  const [codeSent, setCodeSent] = useState(false);
   const [agree, setAgree] = useState(false);
 
-  // Fill in what the profile already knows, once.
   useEffect(() => {
     if (seeded || !profile.data) return;
     setFullName(profile.data.full_name ?? "");
@@ -294,7 +301,6 @@ export function VerificationPage() {
     setSeeded(true);
   }, [profile.data, seeded]);
 
-  // When the check finishes, refresh everything that depends on it.
   const current = status.data ?? "pending";
   useEffect(() => {
     if (current !== "approved") return;
@@ -307,18 +313,33 @@ export function VerificationPage() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: qk.profile() }),
   });
 
+  const sendOtp = useMutation({
+    mutationFn: requestVerificationPayoutCode,
+    onSuccess: () => {
+      setCodeSent(true);
+      toast.success(isDemo() ? "Demo code ready: enter 123456." : "Confirmation code sent to your email.");
+    },
+    onError: (cause: Error) => toast.error(toUserError(cause, "Could not send code right now.")),
+  });
+
   const submit = useMutation({
     mutationFn: () =>
       submitKyc({
         document: panPhoto as File,
-        selfie: photo as File,
+        photoId: govIdFile as File,
+        photoIdType,
         panNumber: pan,
-        payout: { method: "bank", accountNumber: account, ifsc, name: holder.trim() },
+        payoutOtpCode: payoutCode.trim() || undefined,
+        payout:
+          payoutMethodKind === "upi"
+            ? { method: "upi", vpa: vpa.trim() }
+            : { method: "bank", accountNumber: account, ifsc, name: holder.trim() },
       }),
     onSuccess: () => {
       toast.success("Sent. We will let you know once it is checked.");
       void queryClient.invalidateQueries({ queryKey: qk.kyc() });
       void queryClient.invalidateQueries({ queryKey: qk.gate() });
+      void queryClient.invalidateQueries({ queryKey: qk.payouts.methods() });
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not send. Check your details and try again.")),
   });
@@ -326,7 +347,7 @@ export function VerificationPage() {
   const profileName = fullName.trim();
   const nameError = profileName && !nameOk(profileName) ? "Use letters and spaces only, as on your PAN card." : null;
   const mobileError = mobile && !/^[6-9]\d{9}$/.test(mobile) ? "Enter a 10 digit mobile number." : null;
-  const profileReady = Boolean(photo && !photoError && profileName.length >= 3 && !nameError && /^[6-9]\d{9}$/.test(mobile));
+  const idReady = Boolean(govIdFile && !govIdError && profileName.length >= 3 && !nameError && /^[6-9]\d{9}$/.test(mobile));
 
   const panError = pan.length === 10 && !PAN_PATTERN.test(pan) ? "That does not look like a PAN. It is 5 letters, 4 numbers, 1 letter." : null;
   const panReady = PAN_PATTERN.test(pan) && Boolean(panPhoto && !panPhotoError) && panNameOk;
@@ -336,9 +357,14 @@ export function VerificationPage() {
   const accountError = account && !/^\d{9,18}$/.test(account) ? "Account numbers are 9 to 18 digits." : null;
   const account2Error = account2 && account2 !== account ? "The two numbers do not match." : null;
   const ifscError = ifsc.length === 11 && !IFSC_PATTERN.test(ifsc) ? "That does not look like an IFSC code." : null;
-  const bankReady = holderMatches && /^\d{9,18}$/.test(account) && account === account2 && IFSC_PATTERN.test(ifsc);
+  const vpaError = vpa.trim() && !UPI_PATTERN.test(vpa.trim()) ? "Enter a valid UPI ID (for example name@okhdfc)." : null;
 
-  const ready = profileReady && panReady && bankReady && agree;
+  const bankReady = holderMatches && /^\d{9,18}$/.test(account) && account === account2 && IFSC_PATTERN.test(ifsc);
+  const upiReady = UPI_PATTERN.test(vpa.trim());
+  const payoutOtpOk = isDemo() ? true : /^\d{6}$/.test(payoutCode.trim());
+  const payoutReady = (payoutMethodKind === "bank" ? bankReady : upiReady) && payoutOtpOk;
+
+  const ready = idReady && panReady && payoutReady && agree;
   const canSubmit = current === "pending" || current === "rejected";
 
   function go(next: number) {
@@ -347,8 +373,6 @@ export function VerificationPage() {
     window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   }
 
-  // The latest pick for each upload box. Checking a photo takes a moment, so a
-  // slower earlier pick must not land after a newer one.
   const latestPick = useRef<Record<string, number>>({});
 
   async function pickFile(box: string, file: File | null, set: (file: File | null) => void, setError: (error: string | null) => void) {
@@ -380,7 +404,6 @@ export function VerificationPage() {
         return;
       }
     }
-    // The bank account has to be in this name, so start it off the same.
     if (!holder.trim() || !sameName(holder, profileName)) setHolder(profileName);
     go(1);
   }
@@ -392,9 +415,11 @@ export function VerificationPage() {
     transition: { duration: 0.3, ease: [0.16, 1, 0.3, 1] as const },
   };
 
+  const photoIdLabel = PHOTO_ID_OPTIONS.find((opt) => opt.value === photoIdType)?.label ?? "Government photo ID";
+
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Verification" sub="Four short steps. Your details stay private." />
+      <PageHeader title="Verification" sub="Government photo ID, PAN card, and bank or UPI payout details." />
 
       <CardGrid>
         {status.isLoading || profile.isLoading ? (
@@ -417,7 +442,7 @@ export function VerificationPage() {
             {current === "rejected" ? (
               <p className="flex items-center gap-2.5 rounded-2xl bg-danger-bg px-4 py-3 text-[13px] font-bold text-danger-ink">
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                We could not confirm your last details. Please send them again with clear photos.
+                We could not confirm your last details. Please upload clear scans and send again.
               </p>
             ) : null}
 
@@ -425,26 +450,41 @@ export function VerificationPage() {
 
             <AnimatePresence mode="wait" initial={false}>
               {step === 0 ? (
-                <motion.div key="profile" {...slide} className="space-y-5">
+                <motion.div key="identity" {...slide} className="space-y-5">
                   <div>
-                    <h2 className="text-lg font-extrabold tracking-[-0.025em]">Your profile</h2>
-                    <p className="text-sm text-ink-2">Use your name exactly as it is on your PAN card.</p>
+                    <h2 className="text-lg font-extrabold tracking-[-0.025em]">Government photo ID</h2>
+                    <p className="text-sm text-ink-2">Upload a clear image or PDF of an official government photo ID matching your profile name.</p>
                   </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="photo-id-type">Document type</Label>
+                    <Select
+                      id="photo-id-type"
+                      value={photoIdType}
+                      onChange={(value) => setPhotoIdType(value as PhotoIdType)}
+                      options={PHOTO_ID_OPTIONS}
+                      className={SELECT_CLASS}
+                    />
+                  </div>
+
                   <UploadTile
-                    id="kyc-photo"
-                    label="Your photo"
-                    hint="A clear photo of your face"
-                    icon={Camera}
-                    round
-                    file={photo}
-                    error={photoError}
-                    onPick={(file) => void pickFile("photo", file, setPhoto, setPhotoError)}
+                    id="kyc-gov-id"
+                    label={photoIdLabel}
+                    hint="Front scan or clear photo (JPG, PNG, WEBP or PDF)"
+                    icon={IdCard}
+                    file={govIdFile}
+                    error={govIdError}
+                    onPick={(file) => void pickFile("govId", file, setGovIdFile, setGovIdError)}
                   />
+
                   <div className="grid gap-4 sm:grid-cols-2">
                     <Field id="full-name" label="Full name, as on PAN" error={nameError}>
-                      <Input id="full-name" value={fullName} maxLength={100} onChange={(event) => {
+                      <Input
+                        id="full-name"
+                        value={fullName}
+                        maxLength={100}
+                        onChange={(event) => {
                           setFullName(cleanName(event.target.value));
-                          // The PAN tick confirms this exact name, so a new name needs a new tick.
                           setPanNameOk(false);
                         }}
                         autoComplete="name"
@@ -466,8 +506,8 @@ export function VerificationPage() {
                       </div>
                     </Field>
                   </div>
-                  <p className="text-xs font-semibold text-ink-muted">This name becomes your Dolancer profile name.</p>
-                  <Button size="lg" className="w-full" disabled={!profileReady || saveProfile.isPending} onClick={() => void continueFromProfile()}>
+                  <p className="text-xs font-semibold text-ink-muted">Raw ID scans are deleted within 30 days once verification completes.</p>
+                  <Button size="lg" className="w-full" disabled={!idReady || saveProfile.isPending} onClick={() => void continueFromProfile()}>
                     {saveProfile.isPending ? "Saving..." : "Continue"}
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />
                   </Button>
@@ -476,7 +516,7 @@ export function VerificationPage() {
                 <motion.div key="pan" {...slide} className="space-y-5">
                   <div>
                     <h2 className="text-lg font-extrabold tracking-[-0.025em]">PAN card</h2>
-                    <p className="text-sm text-ink-2">Needed for tax on your payouts.</p>
+                    <p className="text-sm text-ink-2">Required before any payout executes (Section 194J TDS).</p>
                   </div>
 
                   <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-[#0a65c0] to-[#3d8bfd] p-5 text-white" aria-hidden="true">
@@ -502,7 +542,7 @@ export function VerificationPage() {
                   </Field>
                   <UploadTile
                     id="kyc-pan"
-                    label="Photo of your PAN card"
+                    label="Photo or scan of your PAN card"
                     hint="Front side, all four corners showing"
                     icon={IdCard}
                     file={panPhoto}
@@ -523,59 +563,124 @@ export function VerificationPage() {
                   </div>
                 </motion.div>
               ) : step === 2 ? (
-                <motion.div key="bank" {...slide} className="space-y-5">
+                <motion.div key="payout" {...slide} className="space-y-5">
                   <div>
-                    <h2 className="text-lg font-extrabold tracking-[-0.025em]">Bank account</h2>
-                    <p className="text-sm text-ink-2">Where your payouts land. It must be in your own name.</p>
+                    <h2 className="text-lg font-extrabold tracking-[-0.025em]">Payout method</h2>
+                    <p className="text-sm text-ink-2">Add the Indian bank account or UPI ID in your own name where INR payouts will arrive.</p>
                   </div>
-                  <Field
-                    id="holder"
-                    label="Account holder name"
-                    error={holderError}
-                    ok={holder.trim() && holderMatches ? "Matches your profile name" : null}
-                  >
-                    <Input id="holder" value={holder} maxLength={100} onChange={(event) => setHolder(cleanName(event.target.value))} autoComplete="off" />
-                  </Field>
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <Field id="account" label="Account number" error={accountError}>
+
+                  <div role="tablist" aria-label="Payout method type" className="grid grid-cols-2 gap-2 rounded-2xl bg-panel p-1.5">
+                    {(["bank", "upi"] as const).map((kind) => {
+                      const active = payoutMethodKind === kind;
+                      return (
+                        <button
+                          key={kind}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setPayoutMethodKind(kind)}
+                          className={cn(
+                            "min-h-[44px] rounded-xl text-sm font-extrabold transition-colors",
+                            active ? "bg-white text-ink shadow-soft-xs" : "text-ink-2 hover:text-ink",
+                          )}
+                        >
+                          {kind === "bank" ? "Bank account" : "UPI ID"}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {payoutMethodKind === "bank" ? (
+                    <>
+                      <Field
+                        id="holder"
+                        label="Account holder name"
+                        error={holderError}
+                        ok={holder.trim() && holderMatches ? "Matches your profile name" : null}
+                      >
+                        <Input id="holder" value={holder} maxLength={100} onChange={(event) => setHolder(cleanName(event.target.value))} autoComplete="off" />
+                      </Field>
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <Field id="account" label="Account number" error={accountError}>
+                          <Input
+                            id="account"
+                            inputMode="numeric"
+                            value={account}
+                            onChange={(event) => setAccount(event.target.value.replace(/\D/g, "").slice(0, 18))}
+                            autoComplete="off"
+                          />
+                        </Field>
+                        <Field id="account2" label="Type it again" error={account2Error} ok={account2 && account2 === account && !accountError ? "Numbers match" : null}>
+                          <Input
+                            id="account2"
+                            inputMode="numeric"
+                            value={account2}
+                            onChange={(event) => setAccount2(event.target.value.replace(/\D/g, "").slice(0, 18))}
+                            autoComplete="off"
+                          />
+                        </Field>
+                      </div>
+                      <Field id="ifsc" label="IFSC code" error={ifscError} ok={IFSC_PATTERN.test(ifsc) ? "Looks right" : null}>
+                        <Input
+                          id="ifsc"
+                          value={ifsc}
+                          maxLength={11}
+                          onChange={(event) => setIfsc(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
+                          placeholder="SBIN0001234"
+                          autoComplete="off"
+                          className="font-mono tracking-[0.08em]"
+                        />
+                      </Field>
+                    </>
+                  ) : (
+                    <Field id="upi-vpa" label="UPI ID" error={vpaError} ok={upiReady ? "Looks right" : null}>
                       <Input
-                        id="account"
-                        inputMode="numeric"
-                        value={account}
-                        onChange={(event) => setAccount(event.target.value.replace(/\D/g, "").slice(0, 18))}
+                        id="upi-vpa"
+                        value={vpa}
+                        onChange={(event) => setVpa(event.target.value.trim())}
+                        placeholder="yourname@okhdfcbank"
                         autoComplete="off"
                       />
                     </Field>
-                    <Field id="account2" label="Type it again" error={account2Error} ok={account2 && account2 === account && !accountError ? "Numbers match" : null}>
+                  )}
+
+                  {!isDemo() ? (
+                    <div className="space-y-2 rounded-2xl bg-panel/60 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Label htmlFor="payout-otp" className="text-xs font-bold text-ink-2">
+                          Email confirmation code to save payout details
+                        </Label>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => sendOtp.mutate()}
+                          disabled={sendOtp.isPending}
+                        >
+                          {sendOtp.isPending ? "Sending..." : codeSent ? "Resend code" : "Send code"}
+                        </Button>
+                      </div>
                       <Input
-                        id="account2"
+                        id="payout-otp"
                         inputMode="numeric"
-                        value={account2}
-                        onChange={(event) => setAccount2(event.target.value.replace(/\D/g, "").slice(0, 18))}
-                        autoComplete="off"
+                        maxLength={6}
+                        value={payoutCode}
+                        onChange={(event) => setPayoutCode(event.target.value.replace(/\D/g, "").slice(0, 6))}
+                        placeholder="6-digit code"
+                        className="font-mono tracking-[0.2em]"
                       />
-                    </Field>
-                  </div>
-                  <Field id="ifsc" label="IFSC code" error={ifscError} ok={IFSC_PATTERN.test(ifsc) ? "Looks right" : null}>
-                    <Input
-                      id="ifsc"
-                      value={ifsc}
-                      maxLength={11}
-                      onChange={(event) => setIfsc(event.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 11))}
-                      placeholder="SBIN0001234"
-                      autoComplete="off"
-                      className="font-mono tracking-[0.08em]"
-                    />
-                  </Field>
+                    </div>
+                  ) : null}
+
                   <p className="flex items-start gap-2 text-[11.5px] font-medium text-ink-muted">
                     <Lock className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    We keep only the last four digits. The full number goes to our payments provider.
+                    We never store your raw account number or VPA. Only the verified tokenised reference and masked label are kept.
                   </p>
                   <div className="grid grid-cols-[auto_1fr] gap-2.5">
                     <Button variant="outline" size="lg" onClick={() => go(1)} aria-label="Back">
                       <ArrowLeft className="h-4 w-4" aria-hidden="true" />
                     </Button>
-                    <Button size="lg" disabled={!bankReady} onClick={() => go(3)}>
+                    <Button size="lg" disabled={!payoutReady} onClick={() => go(3)}>
                       Continue
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </Button>
@@ -589,9 +694,14 @@ export function VerificationPage() {
                   </div>
                   <ul className="space-y-2.5">
                     {[
-                      { label: "Profile", icon: UserRound, lines: [profileName, `+91 ${mobile}`, photo ? "Photo added" : ""], to: 0 },
-                      { label: "PAN card", icon: IdCard, lines: [maskPan(pan), panPhoto ? "Card photo added" : ""], to: 1 },
-                      { label: "Bank", icon: Landmark, lines: [holder.trim(), maskAccount(account), ifsc], to: 2 },
+                      { label: "Government ID", icon: UserRound, lines: [profileName, `+91 ${mobile}`, photoIdLabel, govIdFile ? "ID file attached" : ""], to: 0 },
+                      { label: "PAN card", icon: IdCard, lines: [maskPan(pan), panPhoto ? "Card scan attached" : ""], to: 1 },
+                      {
+                        label: payoutMethodKind === "upi" ? "UPI ID" : "Bank account",
+                        icon: Landmark,
+                        lines: payoutMethodKind === "upi" ? [vpa.trim()] : [holder.trim(), maskAccount(account), ifsc],
+                        to: 2,
+                      },
                     ].map((row) => (
                       <li key={row.label}>
                         <button
@@ -612,7 +722,7 @@ export function VerificationPage() {
                     ))}
                   </ul>
                   <TickBox checked={agree} onChange={setAgree}>
-                    These details are mine and correct
+                    These details are mine and accurate
                   </TickBox>
                   <div className="grid grid-cols-[auto_1fr] gap-2.5">
                     <Button variant="outline" size="lg" onClick={() => go(2)} aria-label="Back">

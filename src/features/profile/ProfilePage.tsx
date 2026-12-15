@@ -30,7 +30,11 @@ import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { useGateState, useProfile } from "@/features/dashboard/queries";
-import { useNotifications } from "@/features/notifications/api";
+import {
+  fetchNotificationPreferences,
+  updateNotificationPreferences,
+  useNotifications,
+} from "@/features/notifications/api";
 import { preloadRoute } from "@/lib/preload";
 import { toUserError } from "@/lib/user-error";
 import { enrollMfaTotp, verifyMfaChallenge, unenrollMfa, listMfaFactors, updateProfileBasics } from "@/features/auth/api";
@@ -45,25 +49,29 @@ interface LevelApiDto {
   ratingAvg?: number | null;
   ratingCount?: number;
   completedProjects?: number;
+  projectsCompleted?: number;
   portfolio?: PortfolioItem[];
+  recentRatings?: Array<{ id: string; category?: string; rating: number; comment?: string | null; ratedAt?: string }>;
 }
 
 /**
  * 3-tier PRD level ladder (`GET /api/v1/doer/level`):
  * - Level 1: Entry tier
- * - Level 2: 10 completed projects/reviews & 4.0 average rating
- * - Level 3: 30 completed projects/reviews & 4.0 average rating
+ * - Level 2: 10 completed projects & 4.0 average rating
+ * - Level 3: 30 completed projects & 4.0 average rating
  */
 async function fetchLevel(): Promise<{
   average: number | null;
   count: number;
   level: string;
   portfolio: PortfolioItem[];
+  recentRatings: Array<{ id: string; category?: string; rating: number; comment?: string | null; ratedAt?: string }>;
 }> {
   if (isDemo()) {
     return demoRespond(() => ({
       ...demo.rating,
       portfolio: demo.portfolio,
+      recentRatings: [],
     }));
   }
 
@@ -72,9 +80,10 @@ async function fetchLevel(): Promise<{
   const average = rawAvg == null ? null : Number(rawAvg);
   return {
     average: average !== null && Number.isFinite(average) ? average : null,
-    count: Number(data?.ratingCount ?? data?.completedProjects ?? 0),
+    count: Number(data?.completedProjects ?? data?.projectsCompleted ?? data?.ratingCount ?? 0),
     level: data?.level ?? "L1",
     portfolio: data?.portfolio ?? [],
+    recentRatings: data?.recentRatings ?? [],
   };
 }
 
@@ -267,7 +276,7 @@ export function ProfilePage() {
               </div>
               <div className="h-7 w-px bg-white/15" />
               <div>
-                <p className="text-[11px] font-semibold text-white/60">Reviews</p>
+                <p className="text-[11px] font-semibold text-white/60">Completed</p>
                 <p className="text-base font-extrabold text-white">{level.isLoading ? "..." : (level.data?.count ?? 0)}</p>
               </div>
             </div>
@@ -334,8 +343,8 @@ export function ProfilePage() {
                 <Stars value={average} />
                 <p className="mt-1 text-xs font-semibold text-ink-muted">
                   {(level.data?.count ?? 0) > 0
-                    ? `${level.data?.count} completed review${level.data?.count === 1 ? "" : "s"}`
-                    : "No reviews yet. They come in as supervisors rate your finished work."}
+                    ? `${level.data?.count} completed project${level.data?.count === 1 ? "" : "s"}`
+                    : "No ratings yet. They appear after clients or supervisors close finished work."}
                 </p>
               </div>
             </div>
@@ -353,10 +362,23 @@ export function ProfilePage() {
                 {level.data?.level === "L3"
                   ? "Level 3 gives priority access to high-tier direct offers."
                   : level.data?.level === "L2"
-                    ? `Level 3 needs ${L3_REVIEWS} reviews averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`
-                    : `Level 2 needs ${L2_REVIEWS} reviews averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`}
+                    ? `Level 3 needs ${L3_REVIEWS} completed projects averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`
+                    : `Level 2 needs ${L2_REVIEWS} completed projects averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`}
               </p>
             </div>
+            {(level.data?.recentRatings?.length ?? 0) > 0 ? (
+              <ul className="space-y-2 border-t border-line-subtle pt-3">
+                {level.data?.recentRatings.slice(0, 4).map((item) => (
+                  <li key={item.id} className="rounded-xl bg-panel/60 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between font-bold text-ink">
+                      <span>{item.category ?? "Completed project"}</span>
+                      <span>{item.rating.toFixed(1)} / 5</span>
+                    </div>
+                    {item.comment ? <p className="mt-1 text-ink-2">{item.comment}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         </motion.section>
 
@@ -510,9 +532,103 @@ export function ProfilePage() {
           </Button>
         </motion.section>
 
-        <MfaSecurityCard />
+        <NotificationPreferencesCard />
+
+        {(isDemo() || import.meta.env.VITE_ENABLE_2FA === "true") ? <MfaSecurityCard /> : null}
       </CardGrid>
     </div>
+  );
+}
+
+function NotificationPreferencesCard() {
+  const queryClient = useQueryClient();
+  const prefs = useQuery({
+    queryKey: ["notifications", "preferences"],
+    queryFn: fetchNotificationPreferences,
+  });
+
+  const update = useMutation({
+    mutationFn: updateNotificationPreferences,
+    onSuccess: (next) => {
+      queryClient.setQueryData(["notifications", "preferences"], next);
+      toast.success("Notification preferences updated.");
+    },
+    onError: (err: Error) => toast.error(toUserError(err, "Could not update notification preferences.")),
+  });
+
+  const emailEnabled = prefs.data?.emailEnabled ?? true;
+  const pushEnabled = prefs.data?.pushEnabled ?? false;
+
+  return (
+    <motion.section variants={cardMotion} className={cn(CARD, "gap-4 lg:col-span-2")} aria-labelledby="notif-prefs">
+      <div className="flex items-center gap-3">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-info-bg text-primary">
+          <Bell className="h-5 w-5" aria-hidden="true" />
+        </div>
+        <div>
+          <h2 id="notif-prefs" className="text-[15px] font-extrabold tracking-[-0.02em]">
+            Notification preferences
+          </h2>
+          <p className="text-xs text-ink-muted">
+            In-app alerts stay on for active work, offers and payouts. Choose optional email and browser alerts below.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="flex min-h-[44px] items-center justify-between gap-3 rounded-2xl bg-panel/60 px-4 py-3">
+          <div>
+            <p className="text-sm font-bold text-ink">Email notifications</p>
+            <p className="text-xs text-ink-muted">New offers, revisions and payout confirmations.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Email notifications"
+            aria-checked={emailEnabled}
+            disabled={prefs.isLoading || update.isPending}
+            onClick={() => update.mutate({ emailEnabled: !emailEnabled, pushEnabled })}
+            className={cn(
+              "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50",
+              emailEnabled ? "bg-primary" : "bg-line-subtle",
+            )}
+          >
+            <span
+              className={cn(
+                "block h-6 w-6 rounded-full bg-white shadow-sm transition-transform",
+                emailEnabled ? "translate-x-5" : "translate-x-0",
+              )}
+            />
+          </button>
+        </div>
+
+        <div className="flex min-h-[44px] items-center justify-between gap-3 rounded-2xl bg-panel/60 px-4 py-3">
+          <div>
+            <p className="text-sm font-bold text-ink">Push alerts</p>
+            <p className="text-xs text-ink-muted">Time-sensitive offer and message alerts.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Push alerts"
+            aria-checked={pushEnabled}
+            disabled={prefs.isLoading || update.isPending}
+            onClick={() => update.mutate({ emailEnabled, pushEnabled: !pushEnabled })}
+            className={cn(
+              "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50",
+              pushEnabled ? "bg-primary" : "bg-line-subtle",
+            )}
+          >
+            <span
+              className={cn(
+                "block h-6 w-6 rounded-full bg-white shadow-sm transition-transform",
+                pushEnabled ? "translate-x-5" : "translate-x-0",
+              )}
+            />
+          </button>
+        </div>
+      </div>
+    </motion.section>
   );
 }
 

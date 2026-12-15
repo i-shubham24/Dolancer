@@ -67,13 +67,13 @@ export function useSetupSteps() {
     },
     {
       id: "verify",
-      title: kycSubmitted ? "PAN and bank being checked" : "Verify your PAN and bank",
-      short: "verify your PAN and bank",
-      detail: kycSubmitted ? "We will tell you as soon as it is done." : "So your pay can reach you.",
+      title: kycSubmitted ? "Verification being checked" : "Verify ID, PAN and payout",
+      short: "verify your identity and payout details",
+      detail: kycSubmitted ? "We will tell you as soon as it is done." : "So offers can reach you and payouts can clear.",
       about: kycRejected
-        ? "Please send them again with clear photos. The bank account must be in the same name as your profile."
-        : "We need these so your pay can reach your bank. A person on our team checks them.",
-      needs: ["Your photo and mobile number", "Your PAN card number and a photo of it", "Your bank account number and IFSC"],
+        ? "Please upload clear scans again. Your payout account must be in the same name as your profile and PAN."
+        : "Required before your first offer and payout. Raw ID files are deleted within 30 days of verification.",
+      needs: ["A government photo ID (Aadhaar, passport, driving licence or voter ID)", "Your PAN card number and scan", "Your Indian bank account or UPI ID"],
       time: "About 5 minutes",
       href: "/verification",
       action: kycRejected ? "Send again" : "Verify now",
@@ -111,8 +111,8 @@ export function useSetupSteps() {
   let blocked = false;
   const steps: SetupStep[] = raw.map(({ done, waiting, ...step }) => {
     let state: StepState;
-    if (step.optional) {
-      state = done ? "done" : "current";
+    if (step.optional || step.id === "skills" || step.id === "verify") {
+      state = done ? "done" : waiting ? "waiting" : "current";
     } else if (blocked) {
       state = "locked";
     } else if (done) {
@@ -142,19 +142,14 @@ export function useSetupSteps() {
 
 export type DoerStage = "setup" | "review" | "approved" | "working";
 
-/** Verification & Skills open in order; Training is always accessible as non-blocking readiness. */
-const STEP_PAGES: { to: string; label: string; step: string }[] = [
-  { to: "/verification", label: "Verification", step: "verify" },
-  { to: "/skills", label: "Skills", step: "skills" },
-];
+/**
+ * Per PRD §10.3 & §10.4, unverified doers keep full dashboard, skills, verification,
+ * payouts and profile access; only receiving/accepting offers awaits verification.
+ */
+const STEP_PAGES: { to: string; label: string; step: string }[] = [];
 
-/** The pages that stay locked until a stage, and why, in the doer's words. */
 export const LOCKED_PAGES: { to: string; label: string; opensAt: DoerStage; when: string }[] = [
-  { to: "/pool", label: "Assigned offers", opensAt: "approved", when: "Opens when verification and skills are complete" },
-  { to: "/messages", label: "Messages", opensAt: "approved", when: "Opens when verification and skills are complete" },
-  { to: "/payouts", label: "Payouts", opensAt: "approved", when: "Opens when verification and skills are complete" },
-  { to: "/work", label: "My work", opensAt: "working", when: "Opens when you take your first task" },
-  { to: "/calendar", label: "Calendar", opensAt: "working", when: "Opens when you take your first task" },
+  { to: "/pool", label: "Assigned offers", opensAt: "approved", when: "Opens when verification is approved" },
 ];
 
 const ORDER: DoerStage[] = ["setup", "review", "approved", "working"];

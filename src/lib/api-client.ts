@@ -6,6 +6,7 @@ export interface AuthUser {
   role: string;
   fullName?: string | null;
   country?: string | null;
+  status?: "ACTIVE" | "SUSPENDED" | "REMOVED" | string;
   twoFactorEnabled?: boolean;
   mfaVerified?: boolean;
 }
@@ -33,23 +34,33 @@ export class ApiError extends Error {
   }
 }
 
-const SESSION_KEY = "dolancer.auth.session";
+export function isDoerRole(role: string | null | undefined): boolean {
+  return typeof role === "string" && role.trim().toLowerCase() === "doer";
+}
 
 /**
- * Remove any legacy auth tokens from localStorage on startup/clear so tokens live
- * strictly in tab-scoped sessionStorage.
+ * In-memory session store (NFR-011 / DL-27): access tokens are kept in JavaScript
+ * memory rather than browser storage so scripts cannot harvest persisted tokens.
+ * HTTP-only cookies handle cross-reload persistence when /auth/refresh runs.
  */
+let memorySession: AuthSession | null = null;
+let pendingSignup: { token: string; email: string } | null = null;
+
+/** Remove any legacy persisted auth tokens from localStorage and sessionStorage. */
 function purgeLegacyAuthStorage(): void {
   if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem("dolancer.auth");
-    window.localStorage.removeItem("dolancer.auth.session");
-    const stale = Object.keys(window.localStorage).filter(
-      (key) => key.startsWith("sb-") || key.includes("auth-token") || key.includes("dolancer.auth"),
-    );
-    for (const key of stale) window.localStorage.removeItem(key);
-  } catch {
-    // Ignore restricted storage contexts.
+  for (const pick of [() => window.localStorage, () => window.sessionStorage]) {
+    try {
+      const store = pick();
+      store.removeItem("dolancer.auth");
+      store.removeItem("dolancer.auth.session");
+      const stale = Object.keys(store).filter(
+        (key) => key.startsWith("sb-") || key.includes("auth-token") || key.includes("dolancer.auth"),
+      );
+      for (const key of stale) store.removeItem(key);
+    } catch {
+      // Ignore restricted storage contexts.
+    }
   }
 }
 
@@ -69,53 +80,41 @@ export function onAuthSessionChange(listener: (session: AuthSession | null) => v
 }
 
 export function readStoredSession(): AuthSession | null {
-  if (typeof window === "undefined") return null;
-  try {
-    const raw = window.sessionStorage.getItem(SESSION_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<AuthSession> | null;
-    if (!parsed || typeof parsed.accessToken !== "string" || !parsed.accessToken || !parsed.user?.id) {
-      return null;
-    }
-    return {
-      accessToken: parsed.accessToken,
-      refreshToken: typeof parsed.refreshToken === "string" ? parsed.refreshToken : null,
-      user: parsed.user,
-    };
-  } catch {
-    return null;
-  }
+  return memorySession;
 }
 
 export function setStoredSession(session: AuthSession | null): void {
-  if (typeof window !== "undefined") {
-    try {
-      if (session) {
-        window.sessionStorage.setItem(SESSION_KEY, JSON.stringify(session));
-      } else {
-        window.sessionStorage.removeItem(SESSION_KEY);
-      }
-    } catch {
-      // Ignore storage failures.
-    }
-  }
+  memorySession = session;
   notifyAuth(session);
 }
 
 export function clearStoredSession(): void {
   purgeLegacyAuthStorage();
+  pendingSignup = null;
   setStoredSession(null);
 }
 
 export function getAccessToken(): string | null {
-  return readStoredSession()?.accessToken ?? null;
+  return memorySession?.accessToken ?? null;
+}
+
+export function setSignupContext(token: string, email: string): void {
+  pendingSignup = { token, email };
+}
+
+export function getSignupContext(): { token: string; email: string } | null {
+  return pendingSignup;
+}
+
+export function clearSignupContext(): void {
+  pendingSignup = null;
 }
 
 let refreshInFlight: Promise<string | null> | null = null;
 
 async function executeRefresh(): Promise<string | null> {
   if (env.demoMode || !env.apiBaseUrl) return null;
-  const current = readStoredSession();
+  const current = memorySession;
   try {
     const body = current?.refreshToken ? JSON.stringify({ refreshToken: current.refreshToken }) : "{}";
     const response = await fetch(`${env.apiBaseUrl}/auth/refresh`, {
@@ -139,9 +138,8 @@ async function executeRefresh(): Promise<string | null> {
       return null;
     }
 
-    const user = payload.user ?? current?.user;
+    let user = payload.user ?? current?.user;
     if (!user?.id) {
-      // Fetch user profile if refresh did not embed user details.
       const meResponse = await fetch(`${env.apiBaseUrl}/auth/me`, {
         method: "GET",
         credentials: "include",
@@ -151,19 +149,19 @@ async function executeRefresh(): Promise<string | null> {
         clearStoredSession();
         return null;
       }
-      const me = (await meResponse.json()) as AuthUser;
-      setStoredSession({
-        accessToken: payload.accessToken,
-        refreshToken: payload.refreshToken ?? current?.refreshToken ?? null,
-        user: me,
-      });
-    } else {
-      setStoredSession({
-        accessToken: payload.accessToken,
-        refreshToken: payload.refreshToken ?? current?.refreshToken ?? null,
-        user,
-      });
+      user = (await meResponse.json()) as AuthUser;
     }
+
+    if (user.role && !isDoerRole(user.role)) {
+      clearStoredSession();
+      return null;
+    }
+
+    setStoredSession({
+      accessToken: payload.accessToken,
+      refreshToken: payload.refreshToken ?? current?.refreshToken ?? null,
+      user,
+    });
     return payload.accessToken;
   } catch {
     return null;

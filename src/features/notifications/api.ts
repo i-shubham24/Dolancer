@@ -11,23 +11,35 @@ const TEMPLATES: Record<string, string> = {
   project_approved: "Your work was approved",
   revision_requested: "Changes requested",
   payout_released: "A payout reached your account",
+  payout_sent: "A payout reached your account",
   payout_failed: "A payout did not go through",
   message_posted: "New message from your supervisor",
+  message_new: "New message from your supervisor",
   work_invite: "A supervisor has new work for you",
+  offer_new: "A supervisor has a new project offer for you",
   offer_expiring: "An offer ends in 30 minutes",
+  working_link_ready: "Your workspace link is ready",
+  level_up: "You reached the next Dolancer level",
   support_reply: "Support replied to your request",
   support_resolved: "Your support request is resolved",
   verification_approved: "You are verified",
   verification_rejected: "Verification needs another look",
+  referral_bonus_earned: "You earned a referral bonus",
 };
 
 export interface Notification {
   id: string;
   type: string;
   title: string;
+  message?: string | null;
   deepLink: string | null;
   readAt: string | null;
   createdAt: string;
+}
+
+export interface NotificationPreferences {
+  emailEnabled: boolean;
+  pushEnabled: boolean;
 }
 
 interface NotificationDto {
@@ -35,8 +47,12 @@ interface NotificationDto {
   templateType?: string;
   template_type?: string;
   type?: string;
+  title?: string;
+  message?: string;
   deepLink?: string | null;
   deep_link?: string | null;
+  actionRoute?: string | null;
+  isRead?: boolean;
   readAt?: string | null;
   read_at?: string | null;
   createdAt?: string;
@@ -50,6 +66,7 @@ export async function fetchNotifications(): Promise<Notification[]> {
         id: row.id,
         type: row.template_type,
         title: TEMPLATES[row.template_type] ?? "Something happened on your work",
+        message: null,
         deepLink: internalPath(row.deep_link),
         readAt: row.read_at,
         createdAt: row.created_at,
@@ -57,16 +74,20 @@ export async function fetchNotifications(): Promise<Notification[]> {
     );
   }
 
-  const res = await api.get<{ items?: NotificationDto[] } | NotificationDto[]>("/notifications");
-  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  const res = await api.get<
+    { notifications?: NotificationDto[]; items?: NotificationDto[] } | NotificationDto[]
+  >("/notifications");
+  const rows = Array.isArray(res) ? res : (res?.notifications ?? res?.items ?? []);
   return rows.map((row) => {
-    const type = row.templateType ?? row.template_type ?? row.type ?? "general";
+    const type = row.type ?? row.templateType ?? row.template_type ?? "general";
+    const readAt = row.readAt ?? row.read_at ?? (row.isRead ? (row.createdAt ?? new Date().toISOString()) : null);
     return {
       id: row.id,
       type,
-      title: TEMPLATES[type] ?? "Something happened on your work",
-      deepLink: internalPath(row.deepLink ?? row.deep_link ?? null),
-      readAt: row.readAt ?? row.read_at ?? null,
+      title: row.title || TEMPLATES[type] || "Something happened on your work",
+      message: row.message ?? null,
+      deepLink: internalPath(row.deepLink ?? row.deep_link ?? row.actionRoute ?? null),
+      readAt,
       createdAt: row.createdAt ?? row.created_at ?? new Date().toISOString(),
     };
   });
@@ -92,6 +113,40 @@ export async function markRead(id: string): Promise<void> {
   }
 
   await api.patch(`/notifications/${encodeURIComponent(id)}/read`, {});
+}
+
+let demoPrefs: NotificationPreferences = { emailEnabled: true, pushEnabled: false };
+
+export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
+  if (isDemo()) return demoRespond(() => demoPrefs);
+  try {
+    const res = await api.get<{
+      emailNotifications?: boolean;
+      emailEnabled?: boolean;
+      pushNotifications?: boolean;
+      pushEnabled?: boolean;
+    }>("/users/me/notification-preferences");
+    return {
+      emailEnabled: res?.emailEnabled ?? res?.emailNotifications ?? true,
+      pushEnabled: res?.pushEnabled ?? res?.pushNotifications ?? false,
+    };
+  } catch {
+    return { emailEnabled: true, pushEnabled: false };
+  }
+}
+
+export async function updateNotificationPreferences(next: NotificationPreferences): Promise<NotificationPreferences> {
+  if (isDemo()) {
+    return demoRespond(() => {
+      demoPrefs = { ...next };
+      return demoPrefs;
+    });
+  }
+  await api.put("/users/me/notification-preferences", {
+    emailNotifications: next.emailEnabled,
+    pushNotifications: next.pushEnabled,
+  });
+  return next;
 }
 
 /** The alert list, shared by the Alerts page and the bell in the app shell. */

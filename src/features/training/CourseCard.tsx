@@ -65,12 +65,13 @@ export function CourseCover({ lesson, index = 0, className }: { lesson: CoverInp
   );
 }
 
-function Chip({ children, tone = "plain" }: { children: React.ReactNode; tone?: "plain" | "required" | "match" }) {
+function Chip({ children, tone = "plain" }: { children: React.ReactNode; tone?: "plain" | "recommended" | "match" | "project" }) {
   return (
     <span
       className={cn(
         "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-bold",
-        tone === "required" && "bg-info-bg text-primary",
+        tone === "recommended" && "bg-info-bg text-primary",
+        tone === "project" && "bg-warning-bg text-warning-ink",
         tone === "match" && "bg-success-bg text-success-ink",
         tone === "plain" && "text-ink-2 ring-1 ring-line-card",
       )}
@@ -86,7 +87,8 @@ function Chip({ children, tone = "plain" }: { children: React.ReactNode; tone?: 
  */
 export function CourseCard({ lesson, index, match }: { lesson: Lesson; index: number; match?: boolean }) {
   const reduceMotion = useReducedMotion();
-  const required = !lesson.category;
+  const coreModule = !lesson.category;
+  const projectReq = lesson.requiredForProjects?.[0];
   return (
     <motion.div
       initial={reduceMotion ? false : { opacity: 0, y: 18 }}
@@ -117,7 +119,13 @@ export function CourseCard({ lesson, index, match }: { lesson: Lesson; index: nu
           </h3>
           <p className="text-xs font-semibold text-ink-muted">{lesson.category ?? "Dolancer basics"}</p>
           <div className="flex flex-wrap gap-1.5">
-            {required ? <Chip tone="required">Required</Chip> : match ? <Chip tone="match">Fits your work</Chip> : null}
+            {projectReq ? (
+              <Chip tone="project">Needed for {projectReq.label}</Chip>
+            ) : coreModule ? (
+              <Chip tone="recommended">Recommended</Chip>
+            ) : match ? (
+              <Chip tone="match">Fits your work</Chip>
+            ) : null}
             {lesson.minutes ? (
               <Chip>
                 <Clock className="h-3 w-3" aria-hidden="true" />

@@ -44,7 +44,7 @@ export const supportTicketSchema = z.object({
   subject: z
     .string()
     .trim()
-    .min(4, "Add a short summary of at least 4 characters.")
+    .min(5, "Add a short summary of at least 5 characters.")
     .max(TICKET_LIMITS.subject, "Subject is too long."),
   body: z
     .string()

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/providers/AuthProvider";
-import { useAvailabilityStore, isAtCap } from "@/stores/useAvailabilityStore";
+import { useAvailabilityStore, isAtCap, type DoerAvailability } from "@/stores/useAvailabilityStore";
 import { usePopupStore } from "@/stores/usePopupStore";
 import {
   fetchActiveProjects,
@@ -59,28 +59,30 @@ export function useAvailability() {
   const profile = useProfile();
   const projects = useActiveProjects();
 
+  const status = useAvailabilityStore((state) => state.status);
   const available = useAvailabilityStore((state) => state.available);
   const activeCount = useAvailabilityStore((state) => state.activeCount);
   const hydrate = useAvailabilityStore((state) => state.hydrate);
-  const setAvailableLocal = useAvailabilityStore((state) => state.setAvailable);
+  const setStatusLocal = useAvailabilityStore((state) => state.setStatus);
 
+  const serverStatus = profile.data?.availability;
   const serverAvailable = profile.data?.available;
   const serverCount = projects.data?.length;
 
   useEffect(() => {
     if (serverAvailable === undefined || serverCount === undefined) return;
-    hydrate({ available: serverAvailable, activeCount: serverCount });
-  }, [serverAvailable, serverCount, hydrate]);
+    hydrate({ status: serverStatus, available: serverAvailable, activeCount: serverCount });
+  }, [serverStatus, serverAvailable, serverCount, hydrate]);
 
   const mutation = useMutation({
-    mutationFn: setAvailability,
-    onMutate: (next: boolean) => {
-      const previous = useAvailabilityStore.getState().available;
-      setAvailableLocal(next);
+    mutationFn: (next: DoerAvailability) => setAvailability(next),
+    onMutate: (next: DoerAvailability) => {
+      const previous = useAvailabilityStore.getState().status;
+      setStatusLocal(next);
       return { previous };
     },
     onError: (_error, _next, context) => {
-      if (context) setAvailableLocal(context.previous);
+      if (context) setStatusLocal(context.previous);
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: qk.profile() });
@@ -91,17 +93,22 @@ export function useAvailability() {
   const atCap = isAtCap(activeCount);
 
   return {
-    available,
+    status: atCap ? ("busy" as DoerAvailability) : status,
+    available: !atCap && available,
     activeCount,
     atCap,
     isLoading: profile.isLoading || projects.isLoading,
     isSaving: mutation.isPending,
-    setAvailable: (next: boolean) => {
-      // At the cap the doer cannot mark themselves Available; the cap is the reason.
-      if (next && atCap) return;
-      // A choice the doer makes by hand always wins over the automatic one.
+    setStatus: (next: DoerAvailability) => {
+      if (next === "available" && atCap) return;
       writeAutoOff(false);
       mutation.mutate(next);
+    },
+    setAvailable: (next: boolean) => {
+      const target: DoerAvailability = next ? "available" : "busy";
+      if (target === "available" && atCap) return;
+      writeAutoOff(false);
+      mutation.mutate(target);
     },
   };
 }

@@ -4,6 +4,7 @@ import { claimDeviceFor, purgeUserData } from "@/lib/session-purge";
 import {
   api,
   clearStoredSession,
+  isDoerRole,
   onAuthSessionChange,
   readStoredSession,
   refreshAccessToken,
@@ -57,6 +58,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (current?.accessToken) {
           const me = await api.get<AuthUser>("/auth/me");
           if (!active) return;
+          if (!isDoerRole(me?.role)) {
+            clearStoredSession();
+            setSession(null);
+            return;
+          }
           setStoredSession({
             ...current,
             user: { ...current.user, ...me },
@@ -101,7 +107,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       session,
       user: session?.user ?? null,
       loading,
-      role: isDemo() ? (session ? "doer" : null) : (session?.user?.role ?? null),
+      role: isDemo() ? (session ? "doer" : null) : (isDoerRole(session?.user?.role) ? "doer" : null),
     }),
     [session, loading],
   );

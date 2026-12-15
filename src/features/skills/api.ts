@@ -10,9 +10,10 @@ export interface SkillOption {
 
 interface ConfigCategoryDto {
   id: string;
+  slug?: string;
   name: string;
   category?: string;
-  subCategories?: Array<{ id?: string; name: string } | string>;
+  subCategories?: Array<{ id?: string; slug?: string; name: string } | string>;
 }
 
 interface DoerProfileSkillsDto {
@@ -50,24 +51,31 @@ export async function fetchSkills(): Promise<SkillOption[]> {
 
   const options: SkillOption[] = [];
   for (const cat of rawCategories) {
+    const catKey = cat.slug ?? cat.id;
     const subs = cat.subCategories ?? [];
     if (subs.length > 0) {
       for (const sub of subs) {
         const subName = typeof sub === "string" ? sub : sub.name;
-        const subId = typeof sub === "string" ? `${cat.id}:${sub}` : (sub.id ?? `${cat.id}:${sub.name}`);
+        const subSlug = typeof sub === "string" ? sub : (sub.slug ?? sub.id ?? sub.name);
+        const subId = typeof sub === "string" ? `${catKey}:${sub}` : (sub.id ?? `${catKey}:${subSlug}`);
         options.push({
           id: subId,
           name: subName,
           category: cat.category ?? cat.name,
-          selected: selectedSubs.has(subId) || selectedSubs.has(subName) || selectedFields.has(cat.name),
+          selected:
+            selectedSubs.has(subId) ||
+            selectedSubs.has(subSlug) ||
+            selectedSubs.has(subName) ||
+            selectedFields.has(catKey) ||
+            selectedFields.has(cat.name),
         });
       }
     } else {
       options.push({
-        id: cat.id,
+        id: catKey,
         name: cat.name,
         category: cat.category ?? cat.name,
-        selected: selectedFields.has(cat.id) || selectedFields.has(cat.name),
+        selected: selectedFields.has(catKey) || selectedFields.has(cat.id) || selectedFields.has(cat.name),
       });
     }
   }

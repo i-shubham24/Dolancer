@@ -26,6 +26,9 @@ export interface Payout {
   id: string;
   projectId: string;
   amountPaise: number;
+  grossPaise: number;
+  tdsPaise: number;
+  netPaise: number;
   status: PayoutStatus;
   methodKind: PayoutMethodKind;
   methodName: string;
@@ -140,10 +143,19 @@ export async function fetchPayouts(): Promise<Payout[]> {
       row.status === "queued" || row.status === "processing"
         ? "sending"
         : (row.status ?? "sending");
+    const gross = toPaise(row.grossInrMinor ?? row.amountPaise ?? 0);
+    const tds = toPaise(row.tdsInrMinor ?? 0);
+    const net =
+      row.netInrMinor !== undefined && row.netInrMinor !== null
+        ? toPaise(row.netInrMinor)
+        : Math.max(0, gross - tds);
     return {
       id: row.id,
       projectId: row.projectId,
-      amountPaise: toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
+      amountPaise: gross,
+      grossPaise: gross,
+      tdsPaise: tds,
+      netPaise: net,
       status,
       methodKind: row.methodKind ?? row.methodType ?? "bank",
       methodName: row.methodName ?? row.methodDisplay ?? "Bank account",

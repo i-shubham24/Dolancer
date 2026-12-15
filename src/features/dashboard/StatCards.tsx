@@ -270,7 +270,7 @@ export function MoneyStats({
       <StatCard to={linkTo} label="Paid to you" area="[grid-area:f1]" hero foot={error ? "Could not load. Reload the page to try again." : "After tax, since you joined"}>
         {loading ? <ValueSkeleton inverse /> : failed ?? <CountUp value={earnings?.netPaise ?? 0} format={rupees} delay={0.3} duration={1.3} />}
       </StatCard>
-      <StatCard to={linkTo} label="Tax withheld" area="[grid-area:f2]" foot="Section 194J TDS (10% over ₹30,000 a year) credited to PAN">
+      <StatCard to={linkTo} label="Tax withheld" area="[grid-area:f2]" foot="Section 194J TDS (10% over ₹50,000 a year) credited to PAN">
         {loading ? <ValueSkeleton /> : failed ?? <CountUp value={earnings?.taxWithheldPaise ?? 0} format={rupees} delay={0.38} duration={1.3} />}
       </StatCard>
       <StatCard to={linkTo} label="Gross released" area="[grid-area:f3]" foot="Before tax, all time">

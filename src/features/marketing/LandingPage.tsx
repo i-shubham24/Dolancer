@@ -1,13 +1,12 @@
 import { ArrowUp } from "lucide-react";
 import { HowItWorksSteps } from "./HowItWorksSteps";
 import { FeaturesGrid } from "./FeaturesGrid";
-import { TestimonialsSection } from "./TestimonialsSection";
+import { HowMoneyWorks } from "./HowMoneyWorks";
 import { CtaBanner } from "./CtaBanner";
 import { BackdropLetter } from "./BackdropLetter";
 import { MicroFloaties } from "./MicroFloaties";
 import { CurvedLoop } from "./CurvedLoop";
 import { HeroMarquee } from "./HeroMarquee";
-import { NetworkNumbers } from "./NetworkNumbers";
 import { DisciplineOfferCards } from "./DisciplineOfferCards";
 import { HeroSpectacular } from "./HeroSpectacular";
 import { WhyDolancer } from "./WhyDolancer";
@@ -46,25 +45,19 @@ export function LandingPage() {
         <BackdropLetter letter="L" position="left" offsetY="58%" />
       </div>
 
-      {/* Why Dolancers Love It & Live Network Numbers (Merged) - A & N */}
+      {/* Why Dolancers Love It & How the money works */}
       <div className="relative overflow-clip bg-[#f0f5fc]">
         <BackdropLetter letter="A" position="right" offsetY="30%" />
         <BackdropLetter letter="N" position="left" offsetY="75%" />
         <MicroFloaties zone="features" />
         <MicroFloaties zone="numbers" />
         <FeaturesGrid />
-        <NetworkNumbers />
+        <HowMoneyWorks nextFill="fill-white" />
       </div>
 
-      {/* Real Dolancers, Real Earnings Testimonials - C (original position) */}
+      {/* High-Converting CTA Banner - C */}
       <div className="relative overflow-clip">
         <BackdropLetter letter="C" position="right" />
-        <MicroFloaties zone="testimonials" />
-        <TestimonialsSection />
-      </div>
-
-      {/* High-Converting CTA Banner - E (original position) */}
-      <div className="relative overflow-clip">
         <BackdropLetter letter="E" position="left" offsetY="35%" className="-ml-2" />
         <MicroFloaties zone="cta" />
         <CtaBanner />

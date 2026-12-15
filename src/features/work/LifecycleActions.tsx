@@ -2,80 +2,110 @@ import { useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Check, CheckCircle2, Hourglass, Info, Play, Send } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Gauge } from "@/components/app/Gauge";
 import { CARD, cardMotion } from "@/components/app/card-styles";
 import { cn } from "@/lib/cn";
 import { workbenchGates } from "@/lib/status";
 import type { DoerProject } from "@/types/domain";
-import { useStartWork, useSubmitForReview, useSetProgress } from "./queries";
+import { useSaveStageNote, useStartWork, useSubmitForReview } from "./queries";
+
+const STAGE_PRESETS = ["Reviewing brief", "Drafting work", "Refining final pass"] as const;
 
 /**
- * Progress: a gauge for where the work is, and a slider to record a new figure.
- * Before work starts it holds the Start button instead; after submission it just
- * shows the work as sent.
+ * Progress: a read-only lifecycle indicator and a short stage note for the supervisor.
+ * Before work starts it holds the Start button instead; after submission it shows
+ * the work as sent.
  */
 export function ProgressCard({ project }: { project: DoerProject }) {
   const gates = workbenchGates(project);
   const isRevision = (project.qcBounceCount > 0 || project.revisionCount > 0) && project.status === "in_progress";
-  const initialPct = isRevision && project.progressPct === 100 ? 75 : project.progressPct;
-  const [pct, setPct] = useState(initialPct);
+  const [note, setNote] = useState(project.stageNote ?? "");
   const start = useStartWork(project.id);
-  const progress = useSetProgress(project.id);
+  const stage = useSaveStageNote(project.id);
   const review = project.status === "in_review" || project.status === "delivered";
   const approved = project.status === "approved";
-  const busy = start.isPending || progress.isPending;
+  const busy = start.isPending || stage.isPending;
+  const trimmed = note.trim();
+  const savedNote = (project.stageNote ?? "").trim();
+  const dirty = trimmed !== savedNote && trimmed.length > 0;
+  const gaugeValue = approved
+    ? 100
+    : review
+      ? 85
+      : project.status === "in_progress"
+        ? savedNote
+          ? 50
+          : 25
+        : 0;
+
+  useEffect(() => {
+    setNote(project.stageNote ?? "");
+  }, [project.stageNote]);
 
   return (
     <motion.section variants={cardMotion} className={cn(CARD, "gap-4")} aria-labelledby="progress-title">
       <div className="flex items-center justify-between gap-3">
         <h2 id="progress-title" className="text-[15px] font-extrabold tracking-[-0.02em]">
-          Progress
+          Stage &amp; status
         </h2>
-        {project.status === "in_progress" && pct !== project.progressPct ? (
+        {project.status === "in_progress" && dirty ? (
           <span className="rounded-full bg-warning-bg px-2.5 py-1 text-[11px] font-bold text-warning-ink">Not saved</span>
         ) : null}
       </div>
 
       <Gauge
-        value={review || approved ? 100 : project.status === "in_progress" ? pct : project.progressPct}
+        value={gaugeValue}
         tone={approved ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"}
-        label={approved ? "Approved" : review ? "Sent for review" : isRevision ? "Revision in progress" : "Done so far"}
+        label={approved ? "Approved" : review ? "Sent for review" : isRevision ? "Revision in progress" : project.status === "in_progress" ? "In progress" : "Ready to start"}
         delay={0.35}
       />
 
       {project.status === "in_progress" ? (
         <div className="space-y-3">
-          <label htmlFor="progress" className="sr-only">
-            Progress percent
-          </label>
-          <input
-            id="progress"
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={pct}
-            disabled={!gates.canSetProgress || busy}
-            onChange={(event) => setPct(Number(event.target.value))}
-            className="range-input"
-            style={{ "--fill": `${pct}%` } as React.CSSProperties}
-          />
-          <div className="flex justify-between text-[11px] font-bold text-ink-3" aria-hidden="true">
-            <span>0%</span>
-            <span>50%</span>
-            <span>100%</span>
+          <div className="space-y-1.5">
+            <label htmlFor="stage-note" className="block text-xs font-bold text-ink-2">
+              Current stage note (optional, shared with supervisor)
+            </label>
+            <Input
+              id="stage-note"
+              type="text"
+              maxLength={160}
+              placeholder="e.g. Drafting second section"
+              value={note}
+              disabled={!gates.canSetProgress || busy}
+              onChange={(event) => setNote(event.target.value)}
+            />
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {STAGE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={!gates.canSetProgress || busy}
+                onClick={() => setNote(preset)}
+                className={cn(
+                  "min-h-[36px] rounded-full border px-3 py-1 text-[11px] font-bold transition",
+                  note.trim() === preset
+                    ? "border-primary bg-accent-soft text-primary-ink"
+                    : "border-border-subtle bg-card text-ink-2 hover:bg-panel",
+                )}
+              >
+                {preset}
+              </button>
+            ))}
           </div>
           <Button
             variant="outline"
             className="w-full"
-            disabled={!gates.canSetProgress || busy || pct === project.progressPct}
-            onClick={() => progress.mutate(pct)}
+            disabled={!gates.canSetProgress || busy || !dirty}
+            onClick={() => stage.mutate(trimmed)}
           >
-            {progress.isPending ? "Saving..." : `Save ${pct}%`}
+            {stage.isPending ? "Saving..." : "Save stage note"}
           </Button>
         </div>
       ) : gates.canStart ? (
-        <Button size="lg" className="w-full" onClick={() => start.mutate()} disabled={busy}>
+        <Button size="lg" className="w-full" onClick={() => start.mutate(project.createdAt)} disabled={busy}>
           <Play className="h-4 w-4" aria-hidden="true" />
           {start.isPending ? "Starting..." : "Start work"}
         </Button>
@@ -197,14 +227,14 @@ export function SubmitCard({ project }: { project: DoerProject }) {
       </h2>
       <ul className="space-y-2">
         <CheckRow done={gates.hasWorkingDoc} label={gates.hasWorkingDoc ? "Working link is in" : "Working link still missing"} />
-        <CheckRow done label={`Progress saved at ${project.progressPct}%`} />
+        <CheckRow done label={project.stageNote ? `Stage: ${project.stageNote}` : "Stage note optional"} />
         <CheckRow
           done={checked}
           label={isRevision ? "I applied the requested revisions" : "I checked my work against the brief"}
           onToggle={() => setChecked((value) => !value)}
         />
       </ul>
-      <Button size="lg" className="w-full" disabled={!gates.canSubmit || !checked || submit.isPending} onClick={() => submit.mutate()}>
+      <Button size="lg" className="w-full" disabled={!gates.canSubmit || !checked || submit.isPending} onClick={() => submit.mutate(project.updatedAt)}>
         <Send className="h-4 w-4" aria-hidden="true" />
         {submit.isPending ? "Submitting..." : isRevision ? "Submit Revision" : "Submit for review"}
       </Button>

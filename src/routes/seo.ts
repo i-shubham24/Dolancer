@@ -92,7 +92,6 @@ export const PAGES: readonly PageSeo[] = [
   page("/profile", "Profile | Dolancer", ACCOUNT, false),
   page("/refer", "Referrals | Dolancer", ACCOUNT, false),
   page("/tickets", "Support | Dolancer", ACCOUNT, false),
-  page("/admin", "Operations | Dolancer", ACCOUNT, false),
 ];
 
 const NOT_FOUND: PageSeo = page("", "Page not found | Dolancer", "This page does not exist.", false);

@@ -12,6 +12,43 @@ import { useAuth } from "@/providers/AuthProvider";
 import { toUserError } from "@/lib/user-error";
 import { openTicket, TICKET_CATEGORIES } from "@/features/tickets/api";
 import { cleanName, cleanText } from "@/lib/input-safety";
+import { useProjects } from "@/features/work/queries";
+import { taskTitle } from "@/lib/task-title";
+
+function SignedInProjectPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (nextId: string, nextTitle?: string) => void;
+}) {
+  const active = useProjects("active");
+  const closed = useProjects("closed");
+  const projects = [...(active.data ?? []), ...(closed.data ?? [])];
+  if (projects.length === 0) return null;
+  const options = [
+    { value: "", label: "No specific project" },
+    ...projects.map((p) => ({
+      value: p.id,
+      label: `${taskTitle(p)} (${p.id.slice(0, 8)})`,
+    })),
+  ];
+  return (
+    <div className="space-y-2">
+      <Label htmlFor="contact-project">Related project (optional)</Label>
+      <Select
+        id="contact-project"
+        value={value}
+        onChange={(nextId) => {
+          const match = projects.find((p) => p.id === nextId);
+          onChange(nextId, match ? taskTitle(match) : undefined);
+        }}
+        options={options}
+        className="h-auto w-full justify-between rounded-xl border border-line-card bg-surface px-4 py-[11px] text-sm font-medium shadow-soft-sm"
+      />
+    </div>
+  );
+}
 
 /**
  * Signed-in doers open an account-linked support ticket via `/api/v1/tickets`.
@@ -24,6 +61,8 @@ export function ContactForm() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0].id);
+  const [projectId, setProjectId] = useState("");
+  const [projectTitle, setProjectTitle] = useState<string | undefined>(undefined);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [sentPublic, setSentPublic] = useState(false);
@@ -31,7 +70,14 @@ export function ContactForm() {
   const [website, setWebsite] = useState("");
 
   const ticket = useMutation({
-    mutationFn: () => openTicket({ subject, category, body: message }),
+    mutationFn: () =>
+      openTicket({
+        subject,
+        category,
+        body: message,
+        projectId: projectId || undefined,
+        projectTitle,
+      }),
     onSuccess: (ticketId) => {
       toast.success("Ticket opened. You can follow it in support.");
       navigate(`/tickets/${ticketId}`);
@@ -67,8 +113,8 @@ export function ContactForm() {
   });
 
   const ready = session
-    ? subject.trim().length > 3 && message.trim().length > 10
-    : name.trim().length > 1 && email.trim().length > 4 && subject.trim().length > 3 && message.trim().length > 10;
+    ? subject.trim().length >= 5 && message.trim().length >= 11
+    : name.trim().length > 1 && email.trim().length > 4 && subject.trim().length >= 5 && message.trim().length >= 11;
 
   const pending = ticket.isPending || publicContact.isPending;
 
@@ -146,6 +192,16 @@ export function ContactForm() {
             className="h-auto w-full justify-between rounded-xl border border-line-card bg-surface px-4 py-[11px] text-sm font-medium shadow-soft-sm"
           />
         </div>
+
+        {session ? (
+          <SignedInProjectPicker
+            value={projectId}
+            onChange={(nextId, nextTitle) => {
+              setProjectId(nextId);
+              setProjectTitle(nextTitle);
+            }}
+          />
+        ) : null}
 
         <div className="space-y-2">
           <Label htmlFor="contact-subject">Subject</Label>

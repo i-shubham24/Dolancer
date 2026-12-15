@@ -16,6 +16,7 @@ const SCAN_EXT = new Set([".ts", ".tsx", ".css", ".html"]);
 
 const RULES = [
   [/escrow/gi, 'the word "escrow" (use "Pending", "On hold" or "Awaiting approval")'],
+  [/₹\s*30,000/g, 'outdated ₹30,000 Section 194J threshold (use ₹50,000 from FY 2025-26)'],
   [/—/g, "an em dash (use a comma, period or colon)"],
   [/–/g, "an en dash (use a comma, period or colon)"],
   // A double hyphen is how an em dash usually sneaks back in.

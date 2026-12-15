@@ -236,10 +236,15 @@ const payouts: Payout[] = [...ledger]
     const toBank = status === "rerouted" || !upi;
     // Spread across the day, so the rows do not all show the same time.
     const settledAt = status === "sending" ? null : new Date(new Date(row.createdAt).getTime() + (4 + index * 137) * 60_000).toISOString();
+    const gross = row.amountPaise;
+    const tds = Math.round(gross / 10);
     return {
       id: row.id,
       projectId: row.projectId,
-      amountPaise: row.amountPaise,
+      amountPaise: gross,
+      grossPaise: gross,
+      tdsPaise: tds,
+      netPaise: gross - tds,
       status,
       methodKind: toBank ? "bank" : "upi",
       methodName: toBank ? "HDFC Bank ••4521" : "shubham@okhdfcbank",
@@ -651,7 +656,7 @@ export const demo: DemoState = {
 
   referrals: {
     code: "SHUBHAM2026",
-    bonusInrMinor: 50000,
+    bonusInrMinor: 15000,
     invited: [
       { id: "invitee-1", name: "Priya Sharma", createdAt: daysAgo(40), stage: "earned" },
       { id: "invitee-2", name: "Rahul Verma", createdAt: daysAgo(12), stage: "verified" },

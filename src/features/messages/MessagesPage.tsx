@@ -266,7 +266,12 @@ export function MessagesPage() {
             <ul className="space-y-0.5">
               {ongoing.map((thread) => (
                 <li key={thread.id}>
-                  <ThreadRow thread={thread} unread={unread(thread)} selected={thread.id === threadId} mine={thread.last?.authorId === user?.id} />
+                  <ThreadRow
+                    thread={thread}
+                    unread={unread(thread)}
+                    selected={thread.id === threadId}
+                    mine={typeof thread.last?.isOwn === "boolean" ? thread.last.isOwn : Boolean(user?.id && thread.last?.authorId === user.id)}
+                  />
                 </li>
               ))}
               {finished.length > 0 ? (
@@ -276,7 +281,12 @@ export function MessagesPage() {
               ) : null}
               {finished.map((thread) => (
                 <li key={thread.id}>
-                  <ThreadRow thread={thread} unread={unread(thread)} selected={thread.id === threadId} mine={thread.last?.authorId === user?.id} />
+                  <ThreadRow
+                    thread={thread}
+                    unread={unread(thread)}
+                    selected={thread.id === threadId}
+                    mine={typeof thread.last?.isOwn === "boolean" ? thread.last.isOwn : Boolean(user?.id && thread.last?.authorId === user.id)}
+                  />
                 </li>
               ))}
             </ul>

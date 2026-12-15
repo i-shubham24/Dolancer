@@ -1,9 +1,20 @@
 import { api } from "@/lib/api-client";
+import { track } from "@/lib/analytics";
 import { demo, demoApproveKycSoon, demoRespond, isDemo } from "@/lib/demo-data";
 import { checkFileContent, redrawImage } from "@/lib/input-safety";
+import { savePayoutMethod, sendPayoutCode } from "@/features/payouts/api";
 import type { KycStatus } from "@/types/database";
 
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
+export type PhotoIdType = "AADHAAR" | "PASSPORT" | "DRIVING_LICENCE" | "VOTER_ID";
+
+export const PHOTO_ID_OPTIONS: { value: PhotoIdType; label: string }[] = [
+  { value: "AADHAAR", label: "Aadhaar card" },
+  { value: "PASSPORT", label: "Passport" },
+  { value: "DRIVING_LICENCE", label: "Driving licence" },
+  { value: "VOTER_ID", label: "Voter ID" },
+];
 
 const EXTENSIONS_FOR_TYPE: Record<string, string[]> = {
   "image/jpeg": ["jpg", "jpeg"],
@@ -13,6 +24,14 @@ const EXTENSIONS_FOR_TYPE: Record<string, string[]> = {
 };
 
 const DANGEROUS_EXTENSIONS = /\.(exe|sh|bat|cmd|ps1|php|phtml|py|rb|pl|cgi|asp|aspx|jsp|jar|vbs|js|mjs|cjs|wasm|svg|html|htm)$/i;
+
+export function mapVerificationStatus(raw: string | null | undefined): KycStatus {
+  const normalized = (raw ?? "").trim().toLowerCase();
+  if (normalized === "verified" || normalized === "approved") return "approved";
+  if (normalized === "submitted") return "submitted";
+  if (normalized === "rejected") return "rejected";
+  return "pending";
+}
 
 export function validateIdentityFile(file: File): string | null {
   if (file.size === 0) return "That file is empty.";
@@ -38,18 +57,18 @@ export async function prepareIdentityFile(file: File): Promise<{ file: File } | 
     if (file.type === "application/pdf") return { file };
     return { file: await redrawImage(file) };
   } catch {
-    return { problem: "Could not read that file. Save it to your phone and try again." };
+    return { problem: "Could not read that file. Save it to your device and try again." };
   }
 }
 
 export async function fetchKycStatus(): Promise<KycStatus> {
   if (isDemo()) return demoRespond(() => demo.kyc);
 
-  const res = await api.get<{ status?: KycStatus }>("/doer/verification");
-  return res?.status ?? "pending";
+  const res = await api.get<{ status?: string }>("/doer/verification");
+  return mapVerificationStatus(res?.status);
 }
 
-async function uploadIdentityDocument(type: "pan" | "photo_id", file: File): Promise<string> {
+async function uploadIdentityDocument(type: "PAN" | "PHOTO_ID", file: File): Promise<string> {
   const problem = validateIdentityFile(file) ?? (await checkFileContent(file, ["jpeg", "png", "webp", "pdf"]));
   if (problem) throw new Error(problem);
 
@@ -57,9 +76,10 @@ async function uploadIdentityDocument(type: "pan" | "photo_id", file: File): Pro
   form.append("type", type);
   form.append("file", file);
 
-  const res = await api.upload<{ id: string }>("/doer/verification/documents", form);
-  if (!res?.id) throw new Error("Document upload failed.");
-  return res.id;
+  const res = await api.upload<{ id?: string; documentId?: string }>("/doer/verification/documents", form);
+  const docId = res?.documentId ?? res?.id;
+  if (!docId) throw new Error("Document upload failed.");
+  return docId;
 }
 
 export type PayoutInput =
@@ -75,42 +95,73 @@ export function sameName(a: string, b: string): boolean {
   return clean(a).length > 0 && clean(a) === clean(b);
 }
 
+export async function requestVerificationPayoutCode(): Promise<void> {
+  await sendPayoutCode();
+}
+
 export async function submitKyc(input: {
-  /** A photo of the PAN card. */
+  /** Photo or PDF scan of the PAN card. */
   document: File;
-  /** A clear photo of the doer, for their profile. */
-  selfie: File;
+  /** Photo or PDF scan of the government-issued photo ID. */
+  photoId: File;
+  photoIdType: PhotoIdType;
   payout: PayoutInput;
+  payoutOtpCode?: string;
   panNumber: string;
 }): Promise<KycStatus> {
   if (isDemo()) {
+    await savePayoutMethod(
+      input.payout.method === "upi"
+        ? { kind: "upi", vpa: input.payout.vpa }
+        : {
+            kind: "bank",
+            accountNumber: input.payout.accountNumber,
+            ifsc: input.payout.ifsc,
+            holderName: input.payout.name,
+          },
+      input.payoutOtpCode?.trim() || "123456",
+      null,
+    );
     return demoRespond(() => {
       demo.kyc = "submitted";
       demoApproveKycSoon();
+      track("verification_submitted", { days_since_signup: 0 });
       return demo.kyc;
     });
   }
 
-  // Verify payout account ownership first if bank details were provided.
-  if (input.payout.method === "bank") {
-    await api.post("/doer/payout-methods/check", {
-      kind: "bank",
-      accountNumber: input.payout.accountNumber,
-      ifsc: input.payout.ifsc,
-      holderName: input.payout.name,
-    });
+  const newMethod =
+    input.payout.method === "upi"
+      ? { kind: "upi" as const, vpa: input.payout.vpa }
+      : {
+          kind: "bank" as const,
+          accountNumber: input.payout.accountNumber,
+          ifsc: input.payout.ifsc,
+          holderName: input.payout.name,
+        };
+
+  await api.post("/doer/payout-methods/check", {
+    kind: newMethod.kind,
+    ...(newMethod.kind === "upi"
+      ? { vpa: newMethod.vpa }
+      : { accountNumber: newMethod.accountNumber, ifsc: newMethod.ifsc, holderName: newMethod.holderName }),
+  });
+
+  if (input.payoutOtpCode && /^\d{6}$/.test(input.payoutOtpCode.trim())) {
+    await savePayoutMethod(newMethod, input.payoutOtpCode.trim(), null);
   }
 
   const [panDocumentId, photoIdDocumentId] = await Promise.all([
-    uploadIdentityDocument("pan", input.document),
-    uploadIdentityDocument("photo_id", input.selfie),
+    uploadIdentityDocument("PAN", input.document),
+    uploadIdentityDocument("PHOTO_ID", input.photoId),
   ]);
 
-  const res = await api.post<{ status?: KycStatus }>("/doer/verification", {
+  const res = await api.post<{ status?: string }>("/doer/verification", {
     panNumber: input.panNumber,
     panDocumentId,
     photoIdDocumentId,
-    photoIdType: "selfie",
+    photoIdType: input.photoIdType,
   });
-  return res?.status ?? "submitted";
+  track("verification_submitted", { days_since_signup: 0 });
+  return mapVerificationStatus(res?.status ?? "SUBMITTED");
 }

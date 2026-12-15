@@ -1,5 +1,17 @@
 import { ApiError, api } from "@/lib/api-client";
+import { track } from "@/lib/analytics";
 import { demo, demoGradeLesson, demoRespond, isDemo } from "@/lib/demo-data";
+
+export interface TrainingAttachment {
+  id: string;
+  fileName: string;
+  downloadUrl?: string | null;
+}
+
+export interface TrainingProjectLink {
+  projectDoerId: string;
+  label: string;
+}
 
 export interface Lesson {
   id: string;
@@ -10,6 +22,7 @@ export interface Lesson {
   category: string | null;
   minutes: number | null;
   questionCount: number | null;
+  requiredForProjects?: TrainingProjectLink[];
 }
 
 export interface LessonDetail {
@@ -19,6 +32,9 @@ export interface LessonDetail {
   moduleOrder: number | null;
   completed: boolean;
   category: string | null;
+  videoUrl?: string | null;
+  attachments?: TrainingAttachment[];
+  requiredForProjects?: TrainingProjectLink[];
 }
 
 /** About 180 words a minute, and never less than two. */
@@ -42,6 +58,9 @@ interface TrainingModuleDto {
   moduleOrder?: number | null;
   completed?: boolean;
   category?: string | null;
+  videoUrl?: string | null;
+  attachments?: TrainingAttachment[];
+  requiredForProjects?: TrainingProjectLink[];
   questionCount?: number | null;
   questions?: Array<{
     id: string;
@@ -77,6 +96,7 @@ export async function fetchLessons(): Promise<Lesson[]> {
       category: row.category ?? null,
       minutes: readingMinutes(row.body),
       questionCount: row.questionCount ?? row.questions?.length ?? null,
+      requiredForProjects: row.requiredForProjects,
     }))
     .sort((a, b) => (a.moduleOrder ?? 999) - (b.moduleOrder ?? 999));
 }
@@ -101,6 +121,9 @@ export async function fetchLesson(lessonId: string): Promise<LessonDetail | null
       moduleOrder: row.moduleOrder ?? null,
       completed: Boolean(row.completed),
       category: row.category ?? null,
+      videoUrl: row.videoUrl ?? null,
+      attachments: row.attachments ?? [],
+      requiredForProjects: row.requiredForProjects ?? [],
     };
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 404) return null;
@@ -131,13 +154,21 @@ export async function gradeLesson(
   lessonId: string,
   answers: number[],
 ): Promise<{ score: number; passed: boolean }> {
-  if (isDemo()) return demoRespond(() => demoGradeLesson(lessonId, answers));
+  if (isDemo()) {
+    return demoRespond(() => {
+      const outcome = demoGradeLesson(lessonId, answers);
+      if (outcome.passed) track("training_completed", { module_id: lessonId });
+      return outcome;
+    });
+  }
 
   const res = await api.post<{ score?: number; passed?: boolean }>(
     `/doer/training/${encodeURIComponent(lessonId)}/grade`,
     { answers },
   );
-  return { score: res?.score ?? 0, passed: Boolean(res?.passed) };
+  const outcome = { score: res?.score ?? 0, passed: Boolean(res?.passed) };
+  if (outcome.passed) track("training_completed", { module_id: lessonId });
+  return outcome;
 }
 
 /** Mark module complete (`POST /api/v1/doer/training/:id/complete`). */
@@ -146,8 +177,10 @@ export async function markComplete(lessonId: string): Promise<void> {
     return demoRespond(() => {
       const lesson = demo.lessons.find((entry) => entry.id === lessonId);
       if (lesson) lesson.completed = true;
+      track("training_completed", { module_id: lessonId });
     });
   }
 
   await api.post(`/doer/training/${encodeURIComponent(lessonId)}/complete`, {});
+  track("training_completed", { module_id: lessonId });
 }

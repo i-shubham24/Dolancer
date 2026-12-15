@@ -2,13 +2,21 @@ import QRCode from "qrcode";
 import {
   ApiError,
   api,
+  clearSignupContext,
   clearStoredSession,
+  getSignupContext,
+  isDoerRole,
   readStoredSession,
   refreshAccessToken,
+  setSignupContext,
   setStoredSession,
   type AuthUser,
 } from "@/lib/api-client";
 import { demo, demoAuth, demoRespond, isDemo } from "@/lib/demo-data";
+
+export const TERMS_VERSION = "dolancer-tos-2026-12";
+export const PRIVACY_VERSION = "dolancer-privacy-2026-12";
+export const NON_DOER_ERROR = "This account can't be used on Dolancer.";
 
 /**
  * Auth flows targeting NestJS `/api/v1/auth/*` and `/api/v1/doer/profile`.
@@ -33,7 +41,10 @@ export async function sendEmailOtp(
 }
 
 interface VerifyCodeResponse {
-  accessToken: string;
+  verified?: boolean;
+  userExists?: boolean;
+  signupToken?: string;
+  accessToken?: string;
   refreshToken?: string | null;
   user?: AuthUser;
   requiresTwoFactor?: boolean;
@@ -41,12 +52,34 @@ interface VerifyCodeResponse {
   mfaRequired?: boolean;
 }
 
-export async function verifyEmailOtp(email: string, token: string): Promise<void> {
+export type VerifyOtpResult =
+  | { status: "authenticated" }
+  | { status: "needs_signup" };
+
+export async function verifyEmailOtp(
+  email: string,
+  token: string,
+  shouldCreateUser = false,
+): Promise<VerifyOtpResult> {
   const res = await api.post<VerifyCodeResponse>(
     "/auth/verify-code",
-    { email, code: token },
+    {
+      email,
+      code: token,
+      purpose: shouldCreateUser ? "DOLANCER_SIGNUP" : "LOGIN",
+    },
     { skipAuth: true, skipRefresh: true },
   );
+
+  if (res?.verified && res?.userExists === false) {
+    if (res.signupToken) {
+      setSignupContext(res.signupToken, email);
+      return { status: "needs_signup" };
+    }
+    throw new Error(
+      "Account creation via email OTP is not enabled on the backend yet (AUTH-002). Please contact support or ask the backend team to enable signupToken.",
+    );
+  }
 
   if (!res?.accessToken) {
     throw new Error("Could not complete sign-in.");
@@ -71,6 +104,13 @@ export async function verifyEmailOtp(email: string, token: string): Promise<void
     user = me;
   }
 
+  // BR-026 / FR-DO-002: Block client or internal staff accounts from signing into Dolancer.
+  if (!isDoerRole(user?.role)) {
+    clearStoredSession();
+    throw new Error(NON_DOER_ERROR);
+  }
+
+  clearSignupContext();
   setStoredSession({
     accessToken: res.accessToken,
     refreshToken: res.refreshToken ?? null,
@@ -80,6 +120,7 @@ export async function verifyEmailOtp(email: string, token: string): Promise<void
       mfaVerified: pending2fa ? false : (user.mfaVerified ?? true),
     },
   });
+  return { status: "authenticated" };
 }
 
 export async function signInWithGoogle(): Promise<void> {
@@ -151,7 +192,110 @@ interface DoerProfileDto {
   available?: boolean;
 }
 
-/** Country is set once at signup and drives currency, tax and timezone. */
+export async function completeDoerSignup(input: {
+  fullName: string;
+  phoneE164: string;
+  whatsappE164?: string | null;
+  dateOfBirth: string;
+  country: string;
+  timezone: string;
+  fields: string[];
+  experienceTier: "NEW" | "INTERMEDIATE" | "EXPERIENCED" | "EXPERT";
+  yearsExperience: number;
+  portfolioUrl?: string | null;
+  referralCode?: string | null;
+}): Promise<void> {
+  if (isDemo()) {
+    return demoRespond(() => {
+      demo.profile.full_name = input.fullName;
+      demo.profile.country = input.country.toUpperCase();
+      demo.profile.whatsapp = input.whatsappE164 ?? input.phoneE164;
+      for (const skill of demo.skills) {
+        if (input.fields.includes(skill.category)) skill.selected = true;
+      }
+      if (input.portfolioUrl) {
+        demo.portfolio.unshift({
+          id: `port-${Date.now()}`,
+          title: "Primary work sample",
+          category: input.fields[0] ?? "Writing & Content",
+          url: input.portfolioUrl,
+          createdAt: new Date().toISOString(),
+        });
+      }
+    });
+  }
+
+  const signup = getSignupContext();
+  if (signup) {
+    const res = await api.post<{
+      accessToken?: string;
+      refreshToken?: string | null;
+      user?: AuthUser;
+    }>(
+      "/auth/signup",
+      {
+        fullName: input.fullName,
+        phoneE164: input.phoneE164,
+        whatsappE164: input.whatsappE164 || input.phoneE164,
+        dateOfBirth: input.dateOfBirth,
+        country: input.country.toUpperCase(),
+        timezone: input.timezone,
+        termsVersion: TERMS_VERSION,
+        privacyVersion: PRIVACY_VERSION,
+        acceptIpAndConfidentiality: true,
+        ...(input.referralCode ? { referralCode: input.referralCode } : {}),
+      },
+      {
+        skipAuth: true,
+        skipRefresh: true,
+        headers: { Authorization: `Signup ${signup.token}` },
+      },
+    );
+    clearSignupContext();
+    if (res?.accessToken && res?.user) {
+      if (!isDoerRole(res.user.role)) {
+        clearStoredSession();
+        throw new Error(NON_DOER_ERROR);
+      }
+      setStoredSession({
+        accessToken: res.accessToken,
+        refreshToken: res.refreshToken ?? null,
+        user: res.user,
+      });
+    } else {
+      await refreshAccessToken();
+    }
+  } else {
+    try {
+      await setMyCountry(input.country);
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
+    }
+    await api.post("/doer/terms/accept", {
+      documentVersion: TERMS_VERSION,
+      privacyVersion: PRIVACY_VERSION,
+    }).catch(() => undefined);
+  }
+
+  await api.patch("/doer/profile", {
+    fullName: input.fullName,
+    whatsappE164: input.whatsappE164 || input.phoneE164,
+    timezone: input.timezone,
+    fields: input.fields,
+    experienceTier: input.experienceTier,
+    yearsExperience: input.yearsExperience,
+  });
+
+  if (input.portfolioUrl) {
+    await api.post("/doer/portfolio", {
+      type: "link",
+      url: input.portfolioUrl,
+      title: "Primary work sample",
+    });
+  }
+}
+
+/** Country is set once at signup and keeps timezone and tax rules accurate. Payouts are INR only. */
 export async function fetchMyCountry(): Promise<string | null> {
   if (isDemo()) return demoRespond(() => demo.profile.country);
   const profile = await api.get<DoerProfileDto>("/doer/profile");
@@ -161,9 +305,8 @@ export async function fetchMyCountry(): Promise<string | null> {
 }
 
 /**
- * Where to go once signed in: the country step first if it was never done (it sets
- * currency, tax and timezone), otherwise where the person was heading. A failed read
- * must not strand anyone, so it falls through to the destination.
+ * Where to go once signed in: onboarding first if country was never set, otherwise
+ * where the person was heading. A failed read must not strand anyone.
  */
 export async function destinationAfterSignIn(next: string): Promise<string> {
   try {

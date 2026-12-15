@@ -21,7 +21,6 @@ const LOADERS: Record<string, () => Promise<unknown>> = {
   "/refer": () => import("@/features/referrals/ReferPage"),
   "/tickets": () => import("@/features/tickets/TicketsPage"),
   "/profile": () => import("@/features/profile/ProfilePage"),
-  "/admin": () => import("@/features/admin/AdminPage"),
 };
 
 export function preloadRoute(to: string): void {

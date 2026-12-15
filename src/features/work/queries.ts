@@ -4,10 +4,11 @@ import { qk } from "@/lib/query-keys";
 import { toUserError } from "@/lib/user-error";
 import type { WorkBucket } from "@/types/domain";
 import type { RpcResult } from "@/lib/api-client";
+import { track } from "@/lib/analytics";
 import {
   fetchProject,
   fetchProjects,
-  setProgress,
+  saveStageNote,
   startWork,
   submitForReview,
 } from "./api";
@@ -58,25 +59,53 @@ function useLifecycleMutation<TArgs>(
 }
 
 export function useStartWork(projectId: string) {
-  return useLifecycleMutation(
+  const base = useLifecycleMutation(
     () => startWork(projectId),
     "Work started. Good luck.",
     projectId,
   );
+  return {
+    ...base,
+    mutate: (createdAt?: string) =>
+      base.mutate(undefined, {
+        onSuccess: (result) => {
+          if (result.ok) {
+            const hoursSinceAccept = createdAt
+              ? Math.max(0, Math.round((Date.now() - Date.parse(createdAt)) / 3_600_000))
+              : 0;
+            track("work_started", { hours_since_accept: hoursSinceAccept });
+          }
+        },
+      }),
+  };
 }
 
 export function useSubmitForReview(projectId: string) {
-  return useLifecycleMutation(
+  const base = useLifecycleMutation(
     () => submitForReview(projectId),
     "Submitted. Your supervisor will review it.",
     projectId,
   );
+  return {
+    ...base,
+    mutate: (updatedAt?: string) =>
+      base.mutate(undefined, {
+        onSuccess: (result) => {
+          if (result.ok) {
+            const hoursSinceStart = updatedAt
+              ? Math.max(0, Math.round((Date.now() - Date.parse(updatedAt)) / 3_600_000))
+              : 0;
+            track("work_submitted", { hours_since_start: hoursSinceStart });
+          }
+        },
+      }),
+  };
 }
 
-export function useSetProgress(projectId: string) {
+export function useSaveStageNote(projectId: string) {
   return useLifecycleMutation(
-    (pct: number) => setProgress(projectId, pct),
-    "Progress updated.",
+    (note: string) => saveStageNote(projectId, note),
+    "Stage note saved.",
     projectId,
   );
 }

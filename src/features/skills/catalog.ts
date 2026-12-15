@@ -1,4 +1,4 @@
-import { BarChart3, Bot, Clapperboard, Code2, Megaphone, Palette, PenLine, type LucideIcon } from "lucide-react";
+import { BarChart3, Bot, Clapperboard, Code2, Megaphone, MoreHorizontal, Palette, PenLine, type LucideIcon } from "lucide-react";
 
 /**
  * The skill list, in the same broad areas the public site lists, grouped the way job
@@ -34,7 +34,6 @@ export const SKILL_AREAS: SkillArea[] = [
       "Ghostwriting",
       "Proofreading",
       "Editing",
-      "Academic writing",
       "Case studies",
       "Whitepapers",
       "Ebook writing",
@@ -237,6 +236,17 @@ export const SKILL_AREAS: SkillArea[] = [
       "No-code tools",
       "Airtable",
       "Notion setup",
+    ],
+  },
+  {
+    name: "Something Else",
+    icon: MoreHorizontal,
+    tone: "bg-panel text-ink-2",
+    skills: [
+      "Research briefs",
+      "Market & desk research",
+      "Operations documentation",
+      "Custom specialist work",
     ],
   },
 ];

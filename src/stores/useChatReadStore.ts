@@ -29,11 +29,12 @@ export const useChatReadStore = create<ChatReadState>()(
 
 /** True when the newest message is from someone else and arrived after the last look. */
 export function isUnread(
-  thread: { id: string; last: { authorId: string; createdAt: string } | null },
+  thread: { id: string; last: { authorId?: string; isOwn?: boolean; createdAt: string } | null },
   userId: string | undefined,
   read: { since: string; readAt: Record<string, string> },
 ): boolean {
   const last = thread.last;
-  if (!last || last.authorId === userId) return false;
+  if (!last) return false;
+  if (typeof last.isOwn === "boolean" ? last.isOwn : Boolean(userId && last.authorId === userId)) return false;
   return last.createdAt > (read.readAt[thread.id] ?? read.since);
 }

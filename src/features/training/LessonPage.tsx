@@ -136,13 +136,33 @@ export function LessonPage() {
           <CourseCover lesson={data} className="aspect-[16/6] sm:aspect-[16/4]" />
           <div className="flex flex-wrap gap-1.5 px-2 sm:px-3">
             <span className={cn("rounded-md px-2 py-1 text-[11.5px] font-bold", data.category ? "bg-success-bg text-success-ink" : "bg-info-bg text-primary")}>
-              {data.category ?? "Required"}
+              {data.category ?? "Recommended"}
             </span>
+            {data.requiredForProjects?.map((req) => (
+              <span key={req.projectDoerId} className="rounded-md bg-warning-bg px-2 py-1 text-[11.5px] font-bold text-warning-ink">
+                Needed for {req.label}
+              </span>
+            ))}
             {readingMinutes(data.body) ? (
               <span className="rounded-md px-2 py-1 text-[11.5px] font-bold text-ink-2 ring-1 ring-line-card">{readingMinutes(data.body)} min read</span>
             ) : null}
             <span className="rounded-md px-2 py-1 text-[11.5px] font-bold text-ink-2 ring-1 ring-line-card">Free</span>
           </div>
+          {data.videoUrl ? (
+            <div className="px-2 sm:px-3">
+              <div className="overflow-hidden rounded-2xl border border-border-subtle bg-panel">
+                <a
+                  href={data.videoUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex min-h-[44px] items-center justify-between px-4 py-3 text-sm font-bold text-primary hover:underline"
+                >
+                  <span>Watch walkthrough video</span>
+                  <span className="text-xs font-semibold text-ink-muted">Opens in new tab</span>
+                </a>
+              </div>
+            </div>
+          ) : null}
           {(data.body ?? "").split(/\n{2,}/).map((paragraph, index) =>
             paragraph.trim() ? (
               <p key={index} className="whitespace-pre-wrap px-2 text-[15px] leading-relaxed text-ink-2 sm:px-3">
@@ -150,7 +170,32 @@ export function LessonPage() {
               </p>
             ) : null,
           )}
-          {!data.body?.trim() ? <p className="px-2 text-ink-muted sm:px-3">This module has no written content.</p> : null}
+          {!data.body?.trim() && !data.videoUrl ? <p className="px-2 text-ink-muted sm:px-3">This module has no written content.</p> : null}
+          {data.attachments && data.attachments.length > 0 ? (
+            <div className="space-y-1.5 px-2 sm:px-3">
+              <p className="text-xs font-extrabold uppercase tracking-[0.08em] text-ink-muted">Reference files</p>
+              <ul className="space-y-1.5">
+                {data.attachments.map((file) => (
+                  <li key={file.id}>
+                    {file.downloadUrl ? (
+                      <a
+                        href={file.downloadUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center rounded-xl bg-panel px-3 py-2 text-xs font-bold text-primary hover:underline"
+                      >
+                        {file.fileName}
+                      </a>
+                    ) : (
+                      <span className="inline-flex rounded-xl bg-panel px-3 py-2 text-xs font-bold text-ink-2">
+                        {file.fileName}
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </motion.article>
 
         {quiz.length > 0 ? (

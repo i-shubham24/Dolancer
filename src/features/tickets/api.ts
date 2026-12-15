@@ -4,15 +4,19 @@ import type { TicketStatus } from "@/types/database";
 
 export const TICKET_CATEGORIES = [
   { id: "payout", label: "Payment or payout" },
-  { id: "quality", label: "A project I am working on" },
-  { id: "account", label: "Account access" },
-  { id: "general", label: "Something else" },
+  { id: "verification", label: "Verification & KYC" },
+  { id: "my_project", label: "My project" },
+  { id: "level_rating", label: "Level or rating" },
+  { id: "account_access", label: "Account access" },
+  { id: "report_problem", label: "Report a problem" },
+  { id: "other", label: "Other" },
 ] as const;
 
 export interface Ticket {
   id: string;
   subject: string;
   category: string;
+  projectId?: string | null;
   status: TicketStatus;
   createdAt: string;
 }
@@ -27,10 +31,31 @@ export interface TicketMessage {
 interface TicketDto {
   id: string;
   subject: string;
-  category: string;
-  status: TicketStatus;
+  category?: string;
+  issueType?: string;
+  projectId?: string | null;
+  status: TicketStatus | string;
   createdAt: string;
   messages?: TicketMessage[];
+}
+
+function mapTicketStatus(raw: string | undefined): TicketStatus {
+  const value = (raw ?? "").trim().toUpperCase();
+  switch (value) {
+    case "AWAITING_REQUESTER":
+    case "PENDING":
+      return "pending";
+    case "RESOLVED":
+      return "resolved";
+    case "CLOSED":
+      return "closed";
+    case "NEW":
+    case "IN_PROGRESS":
+    case "AWAITING_INTERNAL":
+    case "OPEN":
+    default:
+      return "open";
+  }
 }
 
 export async function fetchTickets(): Promise<Ticket[]> {
@@ -45,8 +70,9 @@ export async function fetchTickets(): Promise<Ticket[]> {
   return rows.map((row) => ({
     id: row.id,
     subject: row.subject,
-    category: row.category,
-    status: row.status,
+    category: row.category ?? row.issueType ?? "other",
+    projectId: row.projectId ?? null,
+    status: mapTicketStatus(row.status),
     createdAt: row.createdAt,
   }));
 }
@@ -62,8 +88,9 @@ export async function fetchTicket(ticketId: string): Promise<Ticket | null> {
       ? {
           id: row.id,
           subject: row.subject,
-          category: row.category,
-          status: row.status,
+          category: row.category ?? row.issueType ?? "other",
+          projectId: row.projectId ?? null,
+          status: mapTicketStatus(row.status),
           createdAt: row.createdAt,
         }
       : null;
@@ -84,6 +111,8 @@ export async function openTicket(input: {
   subject: string;
   category: string;
   body: string;
+  projectId?: string;
+  projectTitle?: string;
 }): Promise<string> {
   if (isDemo()) {
     return demoRespond(() => {
@@ -103,11 +132,24 @@ export async function openTicket(input: {
     });
   }
 
-  const res = await api.post<{ id: string }>("/tickets", {
+  // Strictly send CreateTicketDto whitelisted fields (forbidNonWhitelisted is active on backend).
+  const categoryLabel =
+    TICKET_CATEGORIES.find((entry) => entry.id === input.category)?.label ?? input.category;
+  const payload: {
+    subject: string;
+    issueType: string;
+    description: string;
+    projectId?: string;
+    projectTitle?: string;
+  } = {
     subject: input.subject.trim(),
-    category: input.category,
-    body: input.body.trim(),
-  });
+    issueType: categoryLabel,
+    description: input.body.trim(),
+  };
+  if (input.projectId) payload.projectId = input.projectId;
+  if (input.projectTitle) payload.projectTitle = input.projectTitle;
+
+  const res = await api.post<{ id: string }>("/tickets", payload);
   if (!res?.id) throw new Error("The ticket was not created.");
   return res.id;
 }
@@ -124,7 +166,14 @@ export async function replyToTicket(ticketId: string, body: string): Promise<voi
     });
   }
 
-  await api.post(`/tickets/${encodeURIComponent(ticketId)}/messages`, {
-    body: body.trim(),
-  });
+  try {
+    await api.post(`/tickets/${encodeURIComponent(ticketId)}/messages`, {
+      body: body.trim(),
+    });
+  } catch (cause) {
+    if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) {
+      throw new Error("Ticket replies are not available yet on the live server. Please open a follow-up ticket with this ID.");
+    }
+    throw cause;
+  }
 }

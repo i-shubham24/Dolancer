@@ -17,7 +17,7 @@ import { Panel, PanelHeader } from "@/components/app/ui";
 
 interface ReferralState {
   code: string;
-  bonusInrMinor: number;
+  bonusInrMinor: number | null;
   invited: ReferralInvitee[];
 }
 
@@ -56,7 +56,7 @@ async function fetchReferrals(): Promise<ReferralState> {
   const res = await api.get<ReferralsDto>("/doer/referrals");
   return {
     code: res?.code ?? res?.inviteCode ?? "",
-    bonusInrMinor: typeof res?.bonusInrMinor === "number" ? res.bonusInrMinor : 50000,
+    bonusInrMinor: typeof res?.bonusInrMinor === "number" ? res.bonusInrMinor : null,
     invited: (res?.invited ?? []).map((row) => ({
       id: row.id,
       name: row.name ?? null,
@@ -72,14 +72,16 @@ export function ReferPage() {
   const referrals = useQuery({ queryKey: qk.referrals(), queryFn: fetchReferrals });
 
   const code = referrals.data?.code ?? "";
-  const bonusAmount = formatPaise(referrals.data?.bonusInrMinor ?? 50000);
+  const bonusAmount =
+    referrals.data?.bonusInrMinor != null ? formatPaise(referrals.data.bonusInrMinor) : null;
+  const bonusPhrase = bonusAmount ? `a fixed ${bonusAmount} bonus` : "a fixed cash bonus";
   const link = code ? `${window.location.origin}/sign-up?ref=${encodeURIComponent(code)}` : "";
   const invited = referrals.data?.invited ?? [];
 
   const steps = [
     { icon: Share2, title: "Share your link", tone: "bg-info-bg text-primary" },
     { icon: UserPlus, title: "They join and finish a task", tone: "bg-violet-light text-violet" },
-    { icon: Wallet, title: `You get a fixed ${bonusAmount} bonus`, tone: "bg-success-bg text-success-ink" },
+    { icon: Wallet, title: `You get ${bonusPhrase}`, tone: "bg-success-bg text-success-ink" },
   ];
 
   async function copy() {
@@ -95,7 +97,7 @@ export function ReferPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Refer and earn" sub={`Invite people you trust. Earn a fixed ${bonusAmount} bonus when their first task is approved.`} />
+      <PageHeader title="Refer and earn" sub={`Invite people you trust. Earn ${bonusPhrase} when their first task is approved.`} />
 
       {referrals.isLoading ? (
         <Skeleton className="h-48 w-full rounded-[20px]" />

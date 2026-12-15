@@ -114,7 +114,16 @@ export function ClaimDrawer({
                   <div className="flex items-start justify-between gap-3">
                     <span className="flex items-center gap-2.5">
                       <CategoryTile category={shown.category} />
-                      <span className="text-xs font-bold text-ink-muted">{shown.category}</span>
+                      <span className="min-w-0">
+                        <span className="block text-xs font-bold text-ink-muted">
+                          {shown.subCategory ? `${shown.category} · ${shown.subCategory}` : shown.category}
+                        </span>
+                        {shown.supervisorFirstName ? (
+                          <span className="block text-[11px] font-semibold text-ink-3">
+                            Supervisor: {shown.supervisorFirstName}
+                          </span>
+                        ) : null}
+                      </span>
                     </span>
                     <Dialog.Close
                       aria-label="Close"
@@ -135,7 +144,19 @@ export function ClaimDrawer({
                     <LineTexture className="pointer-events-none absolute inset-0 -z-10 h-full w-full text-white/[0.1]" />
                     <p className="text-xs font-bold text-white/80">You earn</p>
                     <p className="mt-1 text-[38px] font-extrabold leading-none tracking-[-0.04em] tabular-nums">{formatPaise(shown.payoutPaise)}</p>
-                    <p className="mt-1.5 text-xs font-semibold text-white/85">Fixed payout, Section 194J TDS (10% over ₹30,000 threshold) credited to PAN</p>
+                    <p className="mt-1.5 text-xs font-semibold text-white/85">Fixed payout, Section 194J TDS (10% over ₹50,000 in a financial year) credited to PAN</p>
+                    {shown.attachments && shown.attachments.length > 0 ? (
+                      <div className="mt-4 space-y-1.5">
+                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
+                        <ul className="space-y-1">
+                          {shown.attachments.map((att) => (
+                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
+                              {att.fileName}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                   </motion.div>
 
                   <motion.div
@@ -152,6 +173,18 @@ export function ClaimDrawer({
                       <p className="text-[15px] font-extrabold">{due ? `${formatDayShort(due)}, ${formatTime(due)}` : "Not set"}</p>
                     </div>
                     <span className="ml-auto rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-ink-2">{relativeDeadline(shown.deliveryAt)}</span>
+                    {shown.attachments && shown.attachments.length > 0 ? (
+                      <div className="mt-4 space-y-1.5">
+                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
+                        <ul className="space-y-1">
+                          {shown.attachments.map((att) => (
+                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
+                              {att.fileName}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                   </motion.div>
 
                   {shown.offerExpiresAt ? (
@@ -202,6 +235,18 @@ export function ClaimDrawer({
                         ) : null}
                       </>
                     )}
+                    {shown.attachments && shown.attachments.length > 0 ? (
+                      <div className="mt-4 space-y-1.5">
+                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
+                        <ul className="space-y-1">
+                          {shown.attachments.map((att) => (
+                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
+                              {att.fileName}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                   </motion.div>
 
                   <p className="mt-5 flex items-center gap-2 text-xs font-semibold text-ink-muted">
@@ -220,7 +265,7 @@ export function ClaimDrawer({
                     <>
                       <p className="flex items-start gap-2 rounded-xl bg-info-bg px-3 py-2.5 text-xs font-bold text-info-ink">
                         <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}, keep all details confidential, and transfer deliverable rights upon payout.
+                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}, keep all details confidential, and assign all intellectual property rights in the work from creation to Assign Experts Private Limited.
                       </p>
                       <div className="grid grid-cols-2 gap-2.5">
                         <Button variant="outline" onClick={() => setConfirming(false)} disabled={accept.isPending}>
