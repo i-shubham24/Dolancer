@@ -1,6 +1,8 @@
 import { ApiError, api, type RpcResult } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
-import { demo, demoClaim, demoPoolView, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
+import { normalizeCategorySlug, normalizeProjectStatus } from "@/api/adapters";
 import { TERMS_VERSION } from "@/features/auth/api";
 import type { ProjectStatus } from "@/types/database";
 import type { PoolAttachment, PoolOffer } from "@/types/domain";
@@ -43,32 +45,13 @@ interface OfferOrPoolDto {
 }
 
 function mapOfferStatus(raw: string | undefined): ProjectStatus {
-  const normalized = (raw ?? "").trim().toLowerCase();
-  switch (normalized) {
-    case "accepted":
-    case "in_progress":
-      return "in_progress";
-    case "in_review":
-      return "in_review";
-    case "delivered":
-      return "delivered";
-    case "completed":
-    case "approved":
-      return "approved";
-    case "declined":
-    case "expired":
-    case "withdrawn":
-    case "cancelled":
-    case "removed":
-      return "cancelled";
-    case "offered":
-    case "claimed":
-      return "claimed";
-    case "quoted":
-      return "quoted";
-    default:
-      return "paid";
+  const normalized = (raw ?? "").trim().toUpperCase();
+  if (normalized === "OFFERED") return "in_progress";
+  if (normalized === "DECLINED" || normalized === "EXPIRED" || normalized === "WITHDRAWN" || normalized === "REMOVED") {
+    return "cancelled";
   }
+  const mapped = normalizeProjectStatus(raw);
+  return mapped === "DRAFT" ? "in_progress" : mapped;
 }
 
 export function mapOfferDto(row: OfferOrPoolDto, defaultSource: "offer" | "open_pool"): PoolOffer {
@@ -80,7 +63,8 @@ export function mapOfferDto(row: OfferOrPoolDto, defaultSource: "offer" | "open_
 
   return {
     id: row.projectId ?? row.poolListingId ?? row.id,
-    category: row.discipline ?? row.category ?? "General",
+    listingId: row.poolListingId ?? row.listingId ?? (defaultSource === "open_pool" ? row.id : null),
+    category: normalizeCategorySlug(row.discipline ?? row.category),
     subCategory: row.subCategory ?? null,
     status: mapOfferStatus(row.status),
     payoutPaise: toPaise(payout),
@@ -114,6 +98,7 @@ export async function fetchPool(input: {
   const sort = input.sort ?? "newest";
 
   if (isDemo()) {
+    const { demoPoolView, demoRespond } = await loadDemoData();
     return demoRespond(() => ({ items: sortOffers(demoPoolView(), sort), nextCursor: null }));
   }
 
@@ -149,6 +134,7 @@ export type ClaimTarget =
   | string
   | {
       id: string;
+      listingId?: string | null;
       offerId?: string | null;
       source?: "offer" | "open_pool";
       termsVersion?: string | null;
@@ -157,14 +143,16 @@ export type ClaimTarget =
 /**
  * Accept a direct offer (`POST /api/v1/doer/offers/:id/accept`) or claim from the open
  * pool (`POST /api/v1/doer/pool/:listingId/claim`), reconfirming IP assignment and
- * confidentiality per project (FR-DO-018) and enforcing the 3-project cap (422 AT_CAPACITY).
+ * confidentiality per project (FR-DO-018) and enforcing error codes by server code.
  */
 export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>> {
   const projectId = typeof target === "string" ? target : target.id;
+  const listingId = typeof target === "string" ? target : (target.listingId ?? target.id);
   const offerId = typeof target === "string" ? null : (target.offerId ?? null);
   const termsVersion = typeof target === "string" ? TERMS_VERSION : (target.termsVersion ?? TERMS_VERSION);
 
   if (isDemo()) {
+    const { demoClaim, demoRespond } = await loadDemoData();
     return demoRespond(
       (): RpcResult<true> =>
         demoClaim(projectId)
@@ -182,16 +170,30 @@ export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>
     if (offerId) {
       await api.post(`/doer/offers/${encodeURIComponent(offerId)}/accept`, acceptPayload);
     } else {
-      await api.post(`/doer/pool/${encodeURIComponent(projectId)}/claim`, acceptPayload);
+      await api.post(`/doer/pool/${encodeURIComponent(listingId)}/claim`, acceptPayload);
     }
     return { ok: true, data: true };
   } catch (cause) {
     if (cause instanceof ApiError) {
-      if (cause.status === 422 || cause.code === "AT_CAPACITY" || cause.message.includes("AT_CAPACITY")) {
+      const code = (cause.code ?? "").toUpperCase();
+      if (code === "AT_CAPACITY" || cause.message.includes("AT_CAPACITY")) {
         return { ok: false, kind: "rejected", message: AT_CAPACITY_MESSAGE };
       }
-      if (cause.status === 404 || cause.status === 409 || cause.status === 410) {
+      if (code === "NOT_VERIFIED" || code === "VERIFICATION_REQUIRED") {
+        return { ok: false, kind: "rejected", message: "Complete your verification before accepting offers." };
+      }
+      if (
+        code === "OFFER_EXPIRED" ||
+        code === "LISTING_GONE" ||
+        code === "ALREADY_TAKEN" ||
+        cause.status === 404 ||
+        cause.status === 409 ||
+        cause.status === 410
+      ) {
         return { ok: false, kind: "rejected", message: CLAIM_REJECTED };
+      }
+      if (cause.status === 422) {
+        return { ok: false, kind: "rejected", message: cause.message || CLAIM_REJECTED };
       }
       return { ok: false, kind: "error", message: cause.message };
     }
@@ -199,8 +201,11 @@ export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>
   }
 }
 
-export async function declineOffer(input: { offerId: string; reason?: string }): Promise<RpcResult<true>> {
+export type DeclineReasonCode = "not_my_area" | "schedule_full" | "payout_low" | "deadline_tight" | "other";
+
+export async function declineOffer(input: { offerId: string; reasonCode?: DeclineReasonCode }): Promise<RpcResult<true>> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond((): RpcResult<true> => {
       const before = demo.pool.length;
       demo.pool = demo.pool.filter((entry) => entry.offerId !== input.offerId && entry.id !== input.offerId);
@@ -212,10 +217,9 @@ export async function declineOffer(input: { offerId: string; reason?: string }):
   }
 
   try {
-    const reason = input.reason?.trim();
     await api.post(
       `/doer/offers/${encodeURIComponent(input.offerId)}/decline`,
-      reason ? { reason } : {},
+      input.reasonCode ? { reasonCode: input.reasonCode } : {},
     );
     return { ok: true, data: true };
   } catch (cause) {

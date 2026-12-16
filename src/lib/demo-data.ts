@@ -75,10 +75,11 @@ const SUPERVISOR_ID = "a93e7d15-2c64-4f8b-b1d0-6e5f3a9c2d71";
 function makeProject(
   fields: Omit<
     DoerProject,
-    "supervisorId" | "qcBounceCount" | "lastBounceReason" | "revisionReason" | "revisionCount"
-  >,
+    "projectId" | "supervisorId" | "qcBounceCount" | "lastBounceReason" | "revisionReason" | "revisionCount"
+  > & { projectId?: string },
 ): DoerProject {
   return {
+    projectId: fields.projectId ?? fields.id,
     supervisorId: SUPERVISOR_ID,
     qcBounceCount: 0,
     lastBounceReason: null,
@@ -131,7 +132,7 @@ const closedProjects: DoerProject[] = [
   makeProject({
     id: FINTECH_ARTICLES_ID,
     category: "Writing & Content",
-    status: "approved",
+    status: "completed",
     brief:
       "Five thought leadership articles on fintech\n\n" +
       "Articles of about 1,000 words each on digital payments, lending and personal finance apps, written for a company blog.",
@@ -145,7 +146,7 @@ const closedProjects: DoerProject[] = [
   makeProject({
     id: "8d4c6f2a-1b7e-4a93-9c05-e6b2d8a1f437",
     category: "Marketing",
-    status: "approved",
+    status: "completed",
     brief:
       "On-page SEO for 15 product pages\n\n" +
       "Keyword mapping, rewritten titles and meta descriptions, and header structure fixes for an online furniture store.",
@@ -159,7 +160,7 @@ const closedProjects: DoerProject[] = [
   makeProject({
     id: "b5e0a8c3-7f19-4d6b-8e24-0a3c9f5d1b62",
     category: "Writing & Content",
-    status: "approved",
+    status: "completed",
     brief:
       "Four customer case studies for an EdTech platform\n\n" +
       "Interview notes are provided. Each case study runs to about 1,200 words with a pull quote and a results summary.",
@@ -173,7 +174,7 @@ const closedProjects: DoerProject[] = [
   makeProject({
     id: "4a9f1e6d-3c28-4b7a-a0d5-8f6e2c1b9a73",
     category: "Marketing",
-    status: "approved",
+    status: "completed",
     brief:
       "Quarterly social content for a skincare brand\n\n" +
       "Ninety Instagram and Facebook captions across three product lines, with a monthly theme for each.",
@@ -187,7 +188,7 @@ const closedProjects: DoerProject[] = [
   makeProject({
     id: "f2c7b9e4-6d31-4a58-b8f0-5e1a3d7c0b29",
     category: "Marketing",
-    status: "approved",
+    status: "completed",
     brief:
       "SEO content hub of 12 articles\n\n" +
       "Two pillar pages and ten supporting articles on home loans, linked to each other, with a keyword brief for each.",
@@ -271,7 +272,7 @@ const pool: PoolOffer[] = [
   {
     id: BUYERS_GUIDE_ID,
     category: "Writing & Content",
-    status: "paid",
+    status: "in_progress",
     payoutPaise: 1_200_000,
     deliveryAt: daysFromNow(7),
     createdAt: daysAgo(0.1),
@@ -282,7 +283,7 @@ const pool: PoolOffer[] = [
   {
     id: EMAIL_SEQUENCE_ID,
     category: "Writing & Content",
-    status: "paid",
+    status: "in_progress",
     payoutPaise: 650_000,
     deliveryAt: daysFromNow(5),
     createdAt: daysAgo(0.4),
@@ -293,7 +294,7 @@ const pool: PoolOffer[] = [
   {
     id: SEO_PAGES_ID,
     category: "Marketing",
-    status: "paid",
+    status: "in_progress",
     payoutPaise: 750_000,
     deliveryAt: daysFromNow(5),
     createdAt: daysAgo(0.6),
@@ -304,7 +305,7 @@ const pool: PoolOffer[] = [
   {
     id: "6b2f4d97-8e1c-4a05-9d3b-7c5e1a8f0b24",
     category: "Marketing",
-    status: "paid",
+    status: "in_progress",
     payoutPaise: 350_000,
     deliveryAt: daysFromNow(4),
     createdAt: daysAgo(1.2),
@@ -315,7 +316,7 @@ const pool: PoolOffer[] = [
   {
     id: "d8a1c5e3-0f47-4b92-8a6d-2e9b7f3c1d05",
     category: "Writing & Content",
-    status: "paid",
+    status: "in_progress",
     payoutPaise: 500_000,
     deliveryAt: daysFromNow(6),
     createdAt: daysAgo(2),
@@ -984,7 +985,8 @@ export function demoClaim(projectId: string): boolean {
     makeProject({
       id: offer.id,
       category: offer.category,
-      status: "paid",
+      status: "in_progress",
+      doerStatus: "not_started",
       brief: offer.brief,
       payoutPaise: offer.payoutPaise,
       // The supervisor sets up the company workspace when a task is accepted, so the
@@ -1038,3 +1040,8 @@ export function demoGateState(): DoerGateState {
     readinessScore: Math.round((steps.filter(Boolean).length / steps.length) * 100),
   };
 }
+
+export const DEMO_MFA_SETUP = {
+  uri: "otpauth://totp/Dolancer:demo@dolancer.com?secret=DEMOAUTHENTICATORSECRET123&issuer=Dolancer",
+  secret: "DEMOAUTHENTICATORSECRET123",
+};

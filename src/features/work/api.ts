@@ -1,7 +1,9 @@
 import { ApiError, api, type RpcResult } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
 import { bucketStatuses } from "@/lib/status";
-import { demo, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
+import { normalizeCategorySlug, normalizeDoerStatus, normalizeProjectStatus } from "@/api/adapters";
 import type { DoerProjectStatus, ProjectStatus } from "@/types/database";
 import type { DoerProject, WorkBucket } from "@/types/domain";
 
@@ -42,73 +44,63 @@ interface DoerProjectDto {
   ratingComment?: string | null;
 }
 
-function mapProjectStatusString(raw: string | undefined): ProjectStatus | null {
-  const normalized = (raw ?? "").trim().toLowerCase();
-  switch (normalized) {
-    case "draft":
-    case "awaiting_quote":
-      return "quoted";
-    case "awaiting_payment":
-      return "claimed";
-    case "submitted":
-      return "submitted";
-    case "claimed":
-      return "claimed";
-    case "quoted":
-      return "quoted";
-    case "paid":
-      return "paid";
-    case "in_progress":
-      return "in_progress";
-    case "in_review":
-      return "in_review";
-    case "delivered":
-      return "delivered";
-    case "approved":
-    case "completed":
-      return "approved";
-    case "cancelled":
-    case "removed":
-      return "cancelled";
-    default:
-      return null;
-  }
-}
+const UNPAID_PROJECT_STATUSES = new Set<string>(["DRAFT", "awaiting_quote", "awaiting_payment"]);
 
-function mapDoerStatus(
-  doerStatus?: DoerProjectStatus | string,
-  projectStatus?: string,
-  started?: boolean,
-): ProjectStatus {
-  const normalized = (doerStatus ?? "").trim().toLowerCase();
-  if (normalized) {
-    switch (normalized) {
-      case "not_started":
-        return "paid";
-      case "in_progress":
-      case "changes_requested":
-        return "in_progress";
-      case "submitted":
-        return "in_review";
-      case "awaiting_client":
-        return "delivered";
-      case "approved":
-      case "completed":
-        return "approved";
-      case "cancelled":
-      case "removed":
-        return "cancelled";
-      default:
-        break;
-    }
+function resolveDoerAndProjectStatus(
+  doerStatusRaw: string | undefined,
+  projectStatusRaw: string | undefined,
+  started: boolean | undefined,
+): { status: ProjectStatus; doerStatus: DoerProjectStatus } {
+  const mappedProject = normalizeProjectStatus(projectStatusRaw);
+  const explicitDoer = normalizeDoerStatus(doerStatusRaw);
+
+  if (explicitDoer === "not_started") {
+    return { status: mappedProject === "DRAFT" ? "in_progress" : mappedProject, doerStatus: "not_started" };
   }
-  const mappedProject = mapProjectStatusString(projectStatus);
-  if (mappedProject === "in_progress" && started === false) return "paid";
-  return mappedProject ?? "in_progress";
+  if (explicitDoer === "submitted") {
+    return { status: "in_review", doerStatus: "submitted" };
+  }
+  if (explicitDoer === "awaiting_client") {
+    return { status: "delivered", doerStatus: "awaiting_client" };
+  }
+  if (explicitDoer === "approved") {
+    return { status: "completed", doerStatus: "approved" };
+  }
+  if (explicitDoer === "cancelled" || explicitDoer === "removed") {
+    return { status: "cancelled", doerStatus: explicitDoer };
+  }
+  if (explicitDoer === "changes_requested") {
+    return { status: "in_progress", doerStatus: "changes_requested" };
+  }
+  if (explicitDoer === "in_progress") {
+    return {
+      status: mappedProject === "DRAFT" ? "in_progress" : mappedProject,
+      doerStatus: started === false ? "not_started" : "in_progress",
+    };
+  }
+
+  const fallbackDoer: DoerProjectStatus =
+    mappedProject === "completed"
+      ? "approved"
+      : mappedProject === "cancelled"
+        ? "cancelled"
+        : mappedProject === "delivered"
+          ? "awaiting_client"
+          : mappedProject === "in_review"
+            ? "submitted"
+            : started === false
+              ? "not_started"
+              : "in_progress";
+
+  return { status: mappedProject, doerStatus: fallbackDoer };
 }
 
 export function mapProject(row: DoerProjectDto): DoerProject {
-  const status = mapDoerStatus(row.doerStatus, row.projectStatus ?? row.status, row.started);
+  const { status, doerStatus } = resolveDoerAndProjectStatus(
+    row.doerStatus,
+    row.projectStatus ?? row.status,
+    row.started,
+  );
   const revisionCount = row.userRevisionCount ?? row.revisionCount ?? 0;
   const normalizedDoerStatus = (row.doerStatus ?? "").toString().trim().toLowerCase();
   const qcBounceCount =
@@ -116,11 +108,13 @@ export function mapProject(row: DoerProjectDto): DoerProject {
 
   return {
     id: row.id,
-    category: row.discipline ?? row.category ?? "General",
+    projectId: row.projectId ?? row.id,
+    category: normalizeCategorySlug(row.discipline ?? row.category),
     status,
+    doerStatus,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
+    workingDocUrl: null,
     stageNote: row.stageNote ?? null,
     progressPct: row.progressPercent ?? row.progressPct ?? 0,
     supervisorId: row.supervisorId ?? null,
@@ -140,9 +134,10 @@ export function mapProject(row: DoerProjectDto): DoerProject {
 export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> {
   const statuses = bucketStatuses(bucket);
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() =>
       demo.projects
-        .filter((project) => statuses.includes(project.status))
+        .filter((project) => !UNPAID_PROJECT_STATUSES.has(project.status) && statuses.includes(project.status))
         .sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     );
   }
@@ -150,13 +145,17 @@ export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> 
   const res = await api.get<{ items?: DoerProjectDto[] } | DoerProjectDto[]>(`/doer/projects?bucket=${bucket}`);
   const rows = Array.isArray(res) ? res : (res?.items ?? []);
   return rows
-    .map(mapProject)
-    .filter((project) => statuses.includes(project.status))
+    .map((row) => ({
+      ...mapProject(row),
+      workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
+    }))
+    .filter((project) => !UNPAID_PROJECT_STATUSES.has(project.status) && statuses.includes(project.status))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 export async function fetchProject(projectId: string): Promise<DoerProject | null> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => demo.projects.find((project) => project.id === projectId) ?? null);
   }
 
@@ -164,16 +163,16 @@ export async function fetchProject(projectId: string): Promise<DoerProject | nul
     const row = await api.get<DoerProjectDto>(`/doer/projects/${encodeURIComponent(projectId)}`);
     if (!row) return null;
     const mapped = mapProject(row);
-    // Dedicated working-link fetch if the base project response omits it (PRD BR-011 vs 10.5).
-    if (!mapped.workingDocUrl && mapped.status !== "cancelled") {
+    if (UNPAID_PROJECT_STATUSES.has(mapped.status)) return null;
+    // Fetch working link exclusively from the dedicated doer-only endpoint (PRD BR-011 / 10.5).
+    if (mapped.status !== "cancelled") {
       try {
         const linkRes = await api.get<{ workingLink?: string | null; workingDocUrl?: string | null }>(
           `/doer/projects/${encodeURIComponent(projectId)}/working-link`,
         );
-        const link = linkRes?.workingLink ?? linkRes?.workingDocUrl ?? null;
-        if (link) mapped.workingDocUrl = link;
+        mapped.workingDocUrl = linkRes?.workingLink ?? linkRes?.workingDocUrl ?? null;
       } catch {
-        // Optional endpoint may not be live yet.
+        mapped.workingDocUrl = null;
       }
     }
     return mapped;
@@ -189,15 +188,16 @@ const REJECTED = {
   progress: "Progress could not be updated. This project may no longer be active.",
 } as const;
 
-function demoTransition(
+async function demoTransition(
   projectId: string,
-  from: readonly ProjectStatus[],
+  check: (project: DoerProject) => boolean,
   change: (project: DoerProject) => void,
   rejectedMessage: string,
 ): Promise<RpcResult<true>> {
+  const { demo, demoRespond } = await loadDemoData();
   return demoRespond((): RpcResult<true> => {
     const project = demo.projects.find((entry) => entry.id === projectId);
-    if (!project || !from.includes(project.status)) {
+    if (!project || !check(project)) {
       return { ok: false, kind: "rejected", message: rejectedMessage };
     }
     change(project);
@@ -229,9 +229,10 @@ export async function startWork(projectId: string): Promise<RpcResult<true>> {
   if (isDemo()) {
     return demoTransition(
       projectId,
-      ["paid"],
+      (project) => project.status === "in_progress" && project.doerStatus === "not_started" && Boolean(project.workingDocUrl?.trim()),
       (project) => {
         project.status = "in_progress";
+        project.doerStatus = "in_progress";
       },
       REJECTED.start,
     );
@@ -246,9 +247,13 @@ export async function submitForReview(projectId: string): Promise<RpcResult<true
   if (isDemo()) {
     return demoTransition(
       projectId,
-      ["in_progress"],
+      (project) =>
+        project.status === "in_progress" &&
+        project.doerStatus !== "not_started" &&
+        Boolean(project.workingDocUrl?.trim()),
       (project) => {
         project.status = "in_review";
+        project.doerStatus = "submitted";
       },
       REJECTED.submit,
     );
@@ -271,7 +276,7 @@ export async function saveStageNote(
   if (isDemo()) {
     return demoTransition(
       projectId,
-      ["in_progress", "in_review"],
+      (project) => (project.status === "in_progress" || project.status === "in_review") && project.doerStatus !== "not_started",
       (project) => {
         project.stageNote = cleaned;
         project.progressPct = Math.max(project.progressPct || 0, 50);

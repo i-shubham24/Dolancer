@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { GraduationCap, PencilRuler, ScrollText, ShieldCheck, type LucideIcon } from "lucide-react";
 import { qk } from "@/lib/query-keys";
-import { isDemo } from "@/lib/demo-auth";
+import { isDemo } from "@/lib/demo-mode";
 import { useActiveProjects, useGateState } from "@/features/dashboard/queries";
 import { useProjects } from "@/features/work/queries";
 import { fetchKycStatus } from "@/features/verification/api";

@@ -23,7 +23,7 @@ const ORDER = [
   "With your supervisor",
   "Awaiting approval",
   "Assigned",
-  "Approved",
+  "Completed",
   "Cancelled",
 ];
 
@@ -34,13 +34,13 @@ const FILTERS: { id: Filter; label: string; match: (p: DoerProject) => boolean }
   {
     id: "needs-you",
     label: "Needs you",
-    match: (p) => ["claimed", "quoted", "paid", "in_progress"].includes(p.status),
+    match: (p) => p.status === "in_progress",
   },
   { id: "review", label: "With supervisor", match: (p) => p.status === "in_review" || p.status === "delivered" },
 ];
 
 function rank(project: DoerProject): number {
-  const index = ORDER.indexOf(statusDisplay(project.status, project.workingDocUrl).label);
+  const index = ORDER.indexOf(statusDisplay(project.status, project.workingDocUrl, project.doerStatus).label);
   return index === -1 ? 99 : index;
 }
 

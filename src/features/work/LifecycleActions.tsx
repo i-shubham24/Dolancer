@@ -8,6 +8,7 @@ import { CARD, cardMotion } from "@/components/app/card-styles";
 import { cn } from "@/lib/cn";
 import { workbenchGates } from "@/lib/status";
 import type { DoerProject } from "@/types/domain";
+import { useAuth } from "@/providers/AuthProvider";
 import { useSaveStageNote, useStartWork, useSubmitForReview } from "./queries";
 
 const STAGE_PRESETS = ["Reviewing brief", "Drafting work", "Refining final pass"] as const;
@@ -18,14 +19,16 @@ const STAGE_PRESETS = ["Reviewing brief", "Drafting work", "Refining final pass"
  * the work as sent.
  */
 export function ProgressCard({ project }: { project: DoerProject }) {
+  const { isSuspended } = useAuth();
   const gates = workbenchGates(project);
-  const isRevision = (project.qcBounceCount > 0 || project.revisionCount > 0) && project.status === "in_progress";
+  const isWorking = project.status === "in_progress" && project.doerStatus !== "not_started";
+  const isRevision = (project.qcBounceCount > 0 || project.revisionCount > 0) && isWorking;
   const [note, setNote] = useState(project.stageNote ?? "");
   const start = useStartWork(project.id);
   const stage = useSaveStageNote(project.id);
   const review = project.status === "in_review" || project.status === "delivered";
-  const approved = project.status === "approved";
-  const busy = start.isPending || stage.isPending;
+  const approved = project.status === "completed";
+  const busy = start.isPending || stage.isPending || isSuspended;
   const trimmed = note.trim();
   const savedNote = (project.stageNote ?? "").trim();
   const dirty = trimmed !== savedNote && trimmed.length > 0;
@@ -61,7 +64,7 @@ export function ProgressCard({ project }: { project: DoerProject }) {
         delay={0.35}
       />
 
-      {project.status === "in_progress" ? (
+      {isWorking ? (
         <div className="space-y-3">
           <div className="space-y-1.5">
             <label htmlFor="stage-note" className="block text-xs font-bold text-ink-2">
@@ -109,7 +112,7 @@ export function ProgressCard({ project }: { project: DoerProject }) {
           <Play className="h-4 w-4" aria-hidden="true" />
           {start.isPending ? "Starting..." : "Start work"}
         </Button>
-      ) : project.status === "paid" && !gates.hasWorkingDoc ? (
+      ) : project.doerStatus === "not_started" && !gates.hasWorkingDoc ? (
         <p className="flex items-start gap-2 rounded-xl bg-warning-bg px-3 py-2.5 text-xs font-bold text-warning-ink">
           <Hourglass className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           Your supervisor is setting up the company workspace. You can start work once the link appears.
@@ -174,7 +177,9 @@ function CheckRow({
  * decide the button.
  */
 export function SubmitCard({ project }: { project: DoerProject }) {
+  const { isSuspended } = useAuth();
   const gates = workbenchGates(project);
+  const isWorking = project.status === "in_progress" && project.doerStatus !== "not_started";
   const isRevision = project.qcBounceCount > 0 || project.revisionCount > 0;
   const [checked, setChecked] = useState(false);
   const submit = useSubmitForReview(project.id);
@@ -189,11 +194,11 @@ export function SubmitCard({ project }: { project: DoerProject }) {
     formRef.current.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
   }, []);
 
-  if (project.status === "approved") {
+  if (project.status === "completed") {
     return (
       <StatusCard
         tone="success"
-        title="Approved"
+        title="Completed"
         body="This one is done. Your payout shows in Earnings once it is released."
       />
     );
@@ -208,7 +213,7 @@ export function SubmitCard({ project }: { project: DoerProject }) {
       />
     );
   }
-  if (project.status !== "in_progress") return null;
+  if (!isWorking) return null;
   if (project.partSubmittedAt) {
     return (
       <StatusCard
@@ -234,7 +239,7 @@ export function SubmitCard({ project }: { project: DoerProject }) {
           onToggle={() => setChecked((value) => !value)}
         />
       </ul>
-      <Button size="lg" className="w-full" disabled={!gates.canSubmit || !checked || submit.isPending} onClick={() => submit.mutate(project.updatedAt)}>
+      <Button size="lg" className="w-full" disabled={isSuspended || !gates.canSubmit || !checked || submit.isPending} onClick={() => submit.mutate(project.updatedAt)}>
         <Send className="h-4 w-4" aria-hidden="true" />
         {submit.isPending ? "Submitting..." : isRevision ? "Submit Revision" : "Submit for review"}
       </Button>

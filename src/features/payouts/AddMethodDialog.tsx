@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { qk } from "@/lib/query-keys";
-import { isDemo } from "@/lib/demo-auth";
+import { isDemo } from "@/lib/demo-mode";
 import { cleanName, cleanText } from "@/lib/input-safety";
 import { toUserError } from "@/lib/user-error";
 import { formatDateTime } from "@/lib/datetime";

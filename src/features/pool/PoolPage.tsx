@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { CardGrid, EmptyPanel, PageHeader } from "@/components/app/page";
 import { Segments } from "@/components/app/ui";
 import { availabilityState } from "@/stores/useAvailabilityStore";
+import { useAuth } from "@/providers/AuthProvider";
 import { useAvailability, useGateState } from "@/features/dashboard/queries";
 import { AvailabilityToggle } from "@/features/dashboard/AvailabilityToggle";
 import type { PoolOffer } from "@/types/domain";
@@ -32,6 +33,7 @@ function ActiveWorkPill({ count }: { count: number }) {
 }
 
 export function PoolPage() {
+  const { isSuspended } = useAuth();
   const [selected, setSelected] = useState<PoolOffer | null>(null);
   const [sort, setSort] = useState<PoolSort>("newest");
   const { watching, toggle: toggleWatch } = useBoardNotify();
@@ -58,11 +60,13 @@ export function PoolPage() {
     }, { replace: true });
   }, [wanted, pool.data, setParams]);
 
-  const blockedReason = unverified
-    ? "Finish your setup before accepting offers."
-    : activeCount >= 3
-      ? "At maximum project capacity (3/3)"
-      : null;
+  const blockedReason = isSuspended
+    ? "Your account is suspended. You cannot accept new offers."
+    : unverified
+      ? "Finish your setup before accepting offers."
+      : activeCount >= 3
+        ? "At maximum project capacity (3/3)"
+        : null;
 
   return (
     <div>

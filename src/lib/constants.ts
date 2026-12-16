@@ -14,17 +14,14 @@ export const SUPERVISOR_LABEL = "Supervisor";
  */
 export const MAX_ACTIVE_PROJECTS = 3;
 
-/** Project statuses that count as active work for the doer. */
+/** Project statuses that count as active work for the doer (never unpaid statuses). */
 export const ACTIVE_STATUSES = [
-  "claimed",
-  "quoted",
-  "paid",
   "in_progress",
   "in_review",
   "delivered",
 ] as const;
 
-export const CLOSED_STATUSES = ["approved", "cancelled"] as const;
+export const CLOSED_STATUSES = ["completed", "cancelled"] as const;
 
 /** Chat composer limit, matching the platform rule. */
 export const MAX_MESSAGE_LENGTH = 4000;

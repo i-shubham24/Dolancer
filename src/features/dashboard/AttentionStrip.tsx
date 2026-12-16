@@ -39,7 +39,7 @@ function attentionItems(projects: DoerProject[]): Item[] {
       });
     } else if (
       deadlineUrgency(project.deliveryAt) === "overdue" &&
-      (project.status === "in_progress" || project.status === "paid")
+      project.status === "in_progress"
     ) {
       items.push({ id: `late-${project.id}`, tone: "danger", icon: AlertTriangle, text: `${title} is past its deadline.`, action: "Open task", to });
     }

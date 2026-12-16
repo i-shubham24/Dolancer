@@ -1,4 +1,6 @@
 import { create } from "zustand";
+import { MAX_ACTIVE_PROJECTS } from "@/lib/constants";
+export { MAX_ACTIVE_PROJECTS };
 
 export type DoerAvailability = "available" | "busy" | "away";
 
@@ -29,8 +31,6 @@ export const useAvailabilityStore = create<AvailabilityState>((set) => ({
       hydrated: true,
     }),
 }));
-
-export const MAX_ACTIVE_PROJECTS = 3;
 
 export function isAtCap(activeCount?: number): boolean {
   return (activeCount ?? 0) >= MAX_ACTIVE_PROJECTS;

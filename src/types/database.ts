@@ -3,16 +3,15 @@
  */
 
 export type ProjectStatus =
-  | "draft"
-  | "submitted"
-  | "claimed"
-  | "quoted"
-  | "paid"
+  | "awaiting_quote"
+  | "awaiting_payment"
   | "in_progress"
   | "in_review"
   | "delivered"
-  | "approved"
-  | "cancelled";
+  | "completed"
+  | "cancelled"
+  | "DRAFT"
+  | (string & {});
 
 export type DoerProjectStatus =
   | "not_started"

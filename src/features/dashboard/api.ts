@@ -1,6 +1,8 @@
 import { api } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
-import { demo, demoGateState, demoPoolView, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
+import { normalizeAvailability } from "@/api/adapters";
 import { fetchProjects } from "@/features/work/api";
 import { fetchEarningsSummary as fetchEarningsFromApi } from "@/features/earnings/api";
 import { fetchPool } from "@/features/pool/api";
@@ -12,12 +14,13 @@ interface ProfileDto {
   full_name?: string | null;
   whatsapp?: string | null;
   country?: string | null;
-  availability?: "available" | "busy" | "away";
+  availability?: string | null;
   available?: boolean;
 }
 
 export async function fetchProfile(): Promise<ProfileRow & { availability?: "available" | "busy" | "away" }> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => ({
       ...demo.profile,
       availability: demo.profile.available ? "available" : "busy",
@@ -25,7 +28,7 @@ export async function fetchProfile(): Promise<ProfileRow & { availability?: "ava
   }
 
   const row = await api.get<ProfileDto>("/doer/profile");
-  const availability = row?.availability ?? (row?.available === false ? "busy" : "available");
+  const availability = normalizeAvailability(row?.availability, row?.available);
   return {
     full_name: row?.fullName ?? row?.full_name ?? null,
     whatsapp: row?.whatsapp ?? null,
@@ -36,8 +39,9 @@ export async function fetchProfile(): Promise<ProfileRow & { availability?: "ava
 }
 
 export async function setAvailability(next: "available" | "busy" | "away" | boolean): Promise<void> {
-  const availability = typeof next === "boolean" ? (next ? "available" : "busy") : next;
+  const availability = typeof next === "boolean" ? (next ? "available" : "busy") : normalizeAvailability(next);
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.profile.available = availability === "available";
     });
@@ -52,7 +56,10 @@ export async function fetchActiveProjects(): Promise<DoerProject[]> {
 }
 
 export async function fetchEarningsSummary(): Promise<EarningsSummary> {
-  if (isDemo()) return demoRespond(() => demo.earnings);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.earnings);
+  }
   return fetchEarningsFromApi();
 }
 
@@ -60,7 +67,10 @@ export async function fetchEarningsSummary(): Promise<EarningsSummary> {
  * A small slice of offers/pool for the dashboard preview.
  */
 export async function fetchPoolPreview(limit = 3): Promise<PoolOffer[]> {
-  if (isDemo()) return demoRespond(() => demoPoolView().slice(0, limit));
+  if (isDemo()) {
+    const { demoPoolView, demoRespond } = await loadDemoData();
+    return demoRespond(() => demoPoolView().slice(0, limit));
+  }
   const { items } = await fetchPool({ sort: "newest" });
   return items.slice(0, limit);
 }
@@ -86,10 +96,14 @@ interface ReadinessDto {
  *   KYC + skills only and never blocks offer eligibility.
  */
 export async function fetchGateState(role: string | null): Promise<DoerGateState> {
-  if (isDemo()) return demoRespond(demoGateState);
+  if (isDemo()) {
+    const { demoGateState, demoRespond } = await loadDemoData();
+    return demoRespond(demoGateState);
+  }
 
   const data = await api.get<ReadinessDto>("/doer/readiness");
-  const kycDone = Boolean(data?.kycDone || data?.kycStatus === "approved");
+  const normalizedKyc = (data?.kycStatus ?? "").trim().toUpperCase();
+  const kycDone = Boolean(data?.kycDone || normalizedKyc === "VERIFIED" || normalizedKyc === "APPROVED");
   const skillsDone = Boolean(data?.skillsDone || (data?.skillsCount ?? 0) > 0);
   const trainingDone = Boolean(data?.trainingDone);
   const isDoer = role === "doer" || Boolean(data?.isDoer ?? true);

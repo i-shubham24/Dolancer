@@ -9,7 +9,7 @@ import { PageHeader } from "@/components/app/page";
 import { Button } from "@/components/ui/button";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/lib/cn";
-import { isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
 import { qk } from "@/lib/query-keys";
 import { formatPaise } from "@/lib/paise";
 import { formatDateTime } from "@/lib/datetime";
@@ -278,7 +278,8 @@ export function PayoutsPage() {
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `dolancer-statement-fy-${selectedFy}.pdf`;
+        const isPdf = blob.type === "application/pdf";
+        link.download = `dolancer-statement-fy-${selectedFy}.${isPdf ? "pdf" : "csv"}`;
         link.click();
         window.setTimeout(() => URL.revokeObjectURL(url), 1000);
         return;

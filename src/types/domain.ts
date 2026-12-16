@@ -1,4 +1,4 @@
-import type { ProjectStatus } from "./database";
+import type { DoerProjectStatus, ProjectStatus } from "./database";
 
 export type WorkBucket = "active" | "closed";
 
@@ -42,6 +42,7 @@ export interface PoolAttachment {
 
 export interface PoolOffer {
   id: string;
+  listingId?: string | null;
   category: string;
   subCategory?: string | null;
   status: ProjectStatus;
@@ -63,8 +64,10 @@ export interface PoolOffer {
 
 export interface DoerProject {
   id: string;
+  projectId: string;
   category: string;
   status: ProjectStatus;
+  doerStatus?: DoerProjectStatus;
   createdAt: string;
   updatedAt: string;
   workingDocUrl: string | null;

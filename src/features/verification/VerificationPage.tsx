@@ -45,7 +45,7 @@ import {
   type PhotoIdType,
 } from "./api";
 import { NAME_PATTERN, cleanName } from "@/lib/input-safety";
-import { isDemo } from "@/lib/demo-auth";
+import { isDemo } from "@/lib/demo-mode";
 
 const STEPS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "identity", label: "Photo ID", icon: IdCard },

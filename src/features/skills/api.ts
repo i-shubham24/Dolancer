@@ -1,5 +1,6 @@
 import { api } from "@/lib/api-client";
-import { demo, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 
 export interface SkillOption {
   id: string;
@@ -21,7 +22,8 @@ interface DoerProfileSkillsDto {
   subCategories?: string[];
 }
 
-function pickDemoSkill(skillId: string, selected: boolean): Promise<void> {
+async function pickDemoSkill(skillId: string, selected: boolean): Promise<void> {
+  const { demo, demoRespond } = await loadDemoData();
   return demoRespond(() => {
     const skill = demo.skills.find((entry) => entry.id === skillId);
     if (skill) skill.selected = selected;
@@ -34,6 +36,7 @@ function pickDemoSkill(skillId: string, selected: boolean): Promise<void> {
  */
 export async function fetchSkills(): Promise<SkillOption[]> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => [...demo.skills].sort((a, b) => a.name.localeCompare(b.name)));
   }
 

@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { qk } from "@/lib/query-keys";
 import { useNotificationStream } from "@/lib/realtime";
-import { demoSimulateEvent, demoSimulateInvite, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { useAuth } from "@/providers/AuthProvider";
 import { popupKindFor, usePopupStore } from "@/stores/usePopupStore";
 import { useNotifications } from "./api";
@@ -61,10 +62,11 @@ export function useNotificationPopups() {
       } catch {
         // Storage blocked: it may play again next visit, which is harmless.
       }
-      demoSimulateEvent();
-      refresh();
-      // The new message is in the thread too, so an open chat picks it up.
-      void queryClient.invalidateQueries({ queryKey: qk.work.all() });
+      void loadDemoData().then(({ demoSimulateEvent }) => {
+        demoSimulateEvent();
+        refresh();
+        void queryClient.invalidateQueries({ queryKey: qk.work.all() });
+      });
     }, DEMO_EVENT_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [refresh, queryClient]);
@@ -83,9 +85,11 @@ export function useNotificationPopups() {
       } catch {
         // Storage blocked: harmless, it may play again next visit.
       }
-      if (!demoSimulateInvite()) return;
-      refresh();
-      void queryClient.invalidateQueries({ queryKey: qk.work.inbox() });
+      void loadDemoData().then(({ demoSimulateInvite }) => {
+        if (!demoSimulateInvite()) return;
+        refresh();
+        void queryClient.invalidateQueries({ queryKey: qk.work.inbox() });
+      });
     }, DEMO_INVITE_AFTER_MS);
     return () => window.clearTimeout(timer);
   }, [refresh, queryClient]);

@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Turnstile, turnstileConfigured } from "@/components/Turnstile";
 import { StitchCard } from "@/components/stitch/StitchPrimitives";
-import { isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { emailSchema, otpCodeSchema } from "@/lib/validations";
@@ -86,12 +86,12 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   }, [cooldown]);
 
   /** Demo mode sends no email and needs no code: straight in as the sample doer. */
-  function enterDemo() {
+  async function enterDemo() {
     if (isSignUp && !canCreateAccount) {
       setError("Confirm that you are 18 or older and accept the Terms and Privacy Policy before creating an account.");
       return;
     }
-    signInDemo();
+    await signInDemo();
     navigate(next, { replace: true });
   }
 
@@ -112,7 +112,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setBusy(true);
     setError(null);
     try {
-      await sendEmailOtp(parseResult.data, isSignUp);
+      await sendEmailOtp(parseResult.data, isSignUp, captchaToken);
       spendCaptcha();
       setStage("code");
       setSends((count) => count + 1);
@@ -129,7 +129,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setBusy(true);
     setError(null);
     try {
-      await sendEmailOtp(email.trim(), isSignUp);
+      await sendEmailOtp(email.trim(), isSignUp, captchaToken);
       spendCaptcha();
       setSends((count) => count + 1);
       setCooldown(30);
@@ -155,6 +155,10 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
       const outcome = await verifyEmailOtp(email.trim(), parseResult.data, isSignUp);
       if (outcome.status === "needs_signup") {
         navigate(`/onboarding/country?next=${encodeURIComponent(next)}`, { replace: true });
+        return;
+      }
+      if (outcome.status === "needs_2fa") {
+        setError("Two-factor authentication is required on this account. Enter your authenticator code after signing in.");
         return;
       }
       navigate(await destinationAfterSignIn(next), { replace: true });
@@ -356,7 +360,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
         </form>
       )}
 
-      {(isDemo() || import.meta.env.VITE_ENABLE_GOOGLE_AUTH === "true") ? (
+      {isDemo() ? (
         <>
           <div className="my-4 flex items-center gap-3">
             <span className="h-px flex-1 bg-line-subtle" />

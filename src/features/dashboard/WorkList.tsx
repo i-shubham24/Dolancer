@@ -16,8 +16,8 @@ type Filter = "all" | "to-start" | "in-progress" | "review";
 
 const FILTERS: { id: Filter; label: string; match: (p: DoerProject) => boolean }[] = [
   { id: "all", label: "All", match: () => true },
-  { id: "to-start", label: "To start", match: (p) => ["claimed", "quoted", "paid"].includes(p.status) },
-  { id: "in-progress", label: "In progress", match: (p) => p.status === "in_progress" },
+  { id: "to-start", label: "To start", match: (p) => p.doerStatus === "not_started" },
+  { id: "in-progress", label: "In progress", match: (p) => p.status === "in_progress" && p.doerStatus !== "not_started" },
   { id: "review", label: "With supervisor", match: (p) => p.status === "in_review" || p.status === "delivered" },
 ];
 

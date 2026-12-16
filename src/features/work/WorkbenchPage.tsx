@@ -63,7 +63,7 @@ export function WorkbenchPage() {
     void queryClient.invalidateQueries({ queryKey: qk.work.detail(id) });
   }, [queryClient, id]);
 
-  useProjectChanges(id || null, onProjectChange);
+  useProjectChanges(project.data?.projectId ?? null, onProjectChange);
 
   if (project.isLoading) {
     return (
@@ -192,7 +192,7 @@ export function WorkbenchPage() {
             {data.status === "cancelled" ? (
               <p className="rounded-xl bg-neutral-bg px-3 py-2.5 text-sm font-bold text-neutral-ink">This task was cancelled.</p>
             ) : (
-              <Timeline current={timelineStep(data.status)} />
+              <Timeline current={timelineStep(data.status, data.doerStatus)} />
             )}
           </motion.section>
 
@@ -203,7 +203,7 @@ export function WorkbenchPage() {
 
           <SubmitCard project={data} />
 
-          {data.status === "approved" && data.rating != null ? (
+          {data.status === "completed" && data.rating != null ? (
             <motion.section variants={cardMotion} className={cn(CARD, "gap-2 bg-success-bg/50")} aria-labelledby="rating-title">
               <div className="flex items-center justify-between gap-2">
                 <h2 id="rating-title" className="text-[15px] font-extrabold tracking-[-0.02em] text-success-ink">
@@ -278,7 +278,7 @@ export function WorkbenchPage() {
         <div className={cn("lg:sticky lg:top-3.5 lg:h-[calc(100dvh-3.5rem)]", tab === "details" && "hidden lg:block")}>
           {/* Mounted only when it can be seen: a hidden chat would mark messages read
               and scroll itself before anyone looked. */}
-          {wide || tab === "chat" ? <ChatPanel projectId={data.id} category={data.category} fill className="h-[75dvh] lg:h-full" /> : null}
+          {wide || tab === "chat" ? <ChatPanel projectId={data.projectId} category={data.category} fill className="h-[75dvh] lg:h-full" /> : null}
         </div>
       </div>
 

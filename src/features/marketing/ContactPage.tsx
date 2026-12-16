@@ -97,10 +97,12 @@ export function ContactPage() {
             </span>
             <h2 className="mt-4 text-lg font-extrabold tracking-[-0.03em]">When we are around</h2>
             <p className="mt-2 text-sm font-bold">{CONTACT.hours}</p>
-            <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2">
-              <MessageCircle className="h-3.5 w-3.5 text-[#0a65c0]" aria-hidden="true" />
-              Urgent WhatsApp: {CONTACT.whatsapp}
-            </p>
+            {CONTACT.whatsapp ? (
+              <p className="mt-2 inline-flex items-center gap-1.5 text-xs font-semibold text-ink-2">
+                <MessageCircle className="h-3.5 w-3.5 text-[#0a65c0]" aria-hidden="true" />
+                Urgent WhatsApp: {CONTACT.whatsapp}
+              </p>
+            ) : null}
             <p className="mt-3 text-xs leading-relaxed text-ink-2">
               Anything about a project you are actively working on is best raised with your
               supervisor in that project's thread. They will see it soonest.
@@ -131,9 +133,11 @@ export function ContactPage() {
             </span>
             <h2 className="mt-4 text-lg font-extrabold tracking-[-0.03em]">Operating entity</h2>
             <p className="mt-2 text-sm font-bold">{CONTACT.operator}</p>
-            <p className="mt-1 text-xs leading-relaxed text-ink-2">
-              {CONTACT.address} · CIN: {CONTACT.cin}
-            </p>
+            {CONTACT.address || CONTACT.cin ? (
+              <p className="mt-1 text-xs leading-relaxed text-ink-2">
+                {[CONTACT.address, CONTACT.cin ? `CIN: ${CONTACT.cin}` : ""].filter(Boolean).join(" · ")}
+              </p>
+            ) : null}
           </StitchCard>
         </div>
       </div>

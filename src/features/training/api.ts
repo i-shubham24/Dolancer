@@ -1,6 +1,7 @@
 import { ApiError, api } from "@/lib/api-client";
 import { track } from "@/lib/analytics";
-import { demo, demoGradeLesson, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 
 export interface TrainingAttachment {
   id: string;
@@ -72,6 +73,7 @@ interface TrainingModuleDto {
 
 export async function fetchLessons(): Promise<Lesson[]> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() =>
       demo.lessons.map(({ id, title, moduleOrder, completed, category, body, questions }) => ({
         id,
@@ -103,6 +105,7 @@ export async function fetchLessons(): Promise<Lesson[]> {
 
 export async function fetchLesson(lessonId: string): Promise<LessonDetail | null> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const lesson = demo.lessons.find((entry) => entry.id === lessonId);
       if (!lesson) return null;
@@ -133,6 +136,7 @@ export async function fetchLesson(lessonId: string): Promise<LessonDetail | null
 
 export async function fetchQuestions(lessonId: string): Promise<LessonQuestion[]> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(
       () => demo.lessons.find((entry) => entry.id === lessonId)?.questions ?? [],
     );
@@ -155,6 +159,7 @@ export async function gradeLesson(
   answers: number[],
 ): Promise<{ score: number; passed: boolean }> {
   if (isDemo()) {
+    const { demoGradeLesson, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const outcome = demoGradeLesson(lessonId, answers);
       if (outcome.passed) track("training_completed", { module_id: lessonId });
@@ -174,6 +179,7 @@ export async function gradeLesson(
 /** Mark module complete (`POST /api/v1/doer/training/:id/complete`). */
 export async function markComplete(lessonId: string): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const lesson = demo.lessons.find((entry) => entry.id === lessonId);
       if (lesson) lesson.completed = true;

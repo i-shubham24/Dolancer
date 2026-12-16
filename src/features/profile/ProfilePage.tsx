@@ -20,7 +20,10 @@ import {
   Wallet,
 } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { demo, demoId, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
+import { normalizeDoerLevel } from "@/api/adapters";
+import { track } from "@/lib/analytics";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/providers/AuthProvider";
 import { CARD, cardMotion } from "@/components/app/card-styles";
@@ -44,7 +47,7 @@ import { cleanName, cleanPhone, cleanText } from "@/lib/input-safety";
 import type { PortfolioItem } from "@/types/domain";
 
 interface LevelApiDto {
-  level?: string;
+  level?: number | string;
   averageRating?: number | null;
   ratingAvg?: number | null;
   ratingCount?: number;
@@ -55,21 +58,20 @@ interface LevelApiDto {
 }
 
 /**
- * 3-tier PRD level ladder (`GET /api/v1/doer/level`):
- * - Level 1: Entry tier
- * - Level 2: 10 completed projects & 4.0 average rating
- * - Level 3: 30 completed projects & 4.0 average rating
+ * 3-tier PRD level ladder (`GET /api/v1/doer/level`): 1 -> 2 (10 & 4.0) -> 3 (30 & 4.0)
  */
 async function fetchLevel(): Promise<{
   average: number | null;
   count: number;
-  level: string;
+  level: 1 | 2 | 3;
   portfolio: PortfolioItem[];
   recentRatings: Array<{ id: string; category?: string; rating: number; comment?: string | null; ratedAt?: string }>;
 }> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => ({
       ...demo.rating,
+      level: normalizeDoerLevel(demo.rating.level),
       portfolio: demo.portfolio,
       recentRatings: [],
     }));
@@ -78,10 +80,15 @@ async function fetchLevel(): Promise<{
   const data = await api.get<LevelApiDto>("/doer/level");
   const rawAvg = data?.averageRating ?? data?.ratingAvg ?? null;
   const average = rawAvg == null ? null : Number(rawAvg);
+  const count = Number(data?.completedProjects ?? data?.projectsCompleted ?? data?.ratingCount ?? 0);
+  const numericLevel = normalizeDoerLevel(data?.level);
+  if (numericLevel > 1) {
+    track("level_up", { new_level: `L${numericLevel}`, projects_completed: count });
+  }
   return {
     average: average !== null && Number.isFinite(average) ? average : null,
-    count: Number(data?.completedProjects ?? data?.projectsCompleted ?? data?.ratingCount ?? 0),
-    level: data?.level ?? "L1",
+    count,
+    level: numericLevel,
     portfolio: data?.portfolio ?? [],
     recentRatings: data?.recentRatings ?? [],
   };
@@ -94,6 +101,7 @@ async function addPortfolioItem(input: {
   description?: string;
 }): Promise<PortfolioItem> {
   if (isDemo()) {
+    const { demo, demoId, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const item: PortfolioItem = {
         id: demoId("port"),
@@ -113,6 +121,7 @@ async function addPortfolioItem(input: {
 
 async function removePortfolioItem(id: string): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.portfolio = demo.portfolio.filter((item) => item.id !== id);
     });
@@ -125,17 +134,16 @@ const L2_REVIEWS = 10;
 const L3_REVIEWS = 30;
 const TARGET_AVERAGE = 4.0;
 
-function levelName(level: string | undefined): string {
-  if (level === "L3") return "Level 3";
-  if (level === "L2") return "Level 2";
+function levelName(level: 1 | 2 | 3 | undefined): string {
+  if (level === 3) return "Level 3";
+  if (level === 2) return "Level 2";
   return "Level 1";
 }
 
-/** Progress toward next tier on the 3-tier ladder (L1 -> L2 at 10 & 4.0 -> L3 at 30 & 4.0). */
-function levelProgress(data: { average: number | null; count: number; level: string } | undefined): number {
+function levelProgress(data: { average: number | null; count: number; level: 1 | 2 | 3 } | undefined): number {
   if (!data) return 0;
-  if (data.level === "L3") return 100;
-  const targetCount = data.level === "L2" ? L3_REVIEWS : L2_REVIEWS;
+  if (data.level === 3) return 100;
+  const targetCount = data.level === 2 ? L3_REVIEWS : L2_REVIEWS;
   const byCount = Math.min(1, data.count / targetCount);
   const byAverage = data.average == null ? 0 : Math.min(1, data.average / TARGET_AVERAGE);
   return Math.round(Math.min(byCount, byAverage) * 100);
@@ -351,17 +359,17 @@ export function ProfilePage() {
 
             <div className="space-y-3 rounded-2xl border border-line-subtle bg-panel/40 p-4">
               <div className="flex items-center justify-between text-xs font-bold">
-                <span className={level.data?.level === "L1" || !level.data?.level ? "font-black text-primary" : "text-ink-muted"}>Level 1</span>
-                <span className={level.data?.level === "L2" ? "font-black text-primary" : "text-ink-muted"}>Level 2 (10 · 4.0)</span>
-                <span className={level.data?.level === "L3" ? "font-black text-primary" : "text-ink-muted"}>Level 3 (30 · 4.0)</span>
+                <span className={level.data?.level === 1 || !level.data?.level ? "font-black text-primary" : "text-ink-muted"}>Level 1</span>
+                <span className={level.data?.level === 2 ? "font-black text-primary" : "text-ink-muted"}>Level 2 (10 · 4.0)</span>
+                <span className={level.data?.level === 3 ? "font-black text-primary" : "text-ink-muted"}>Level 3 (30 · 4.0)</span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-line-subtle">
                 <div className="h-full rounded-full bg-primary transition-all duration-500" style={{ width: `${levelProgress(level.data)}%` }} />
               </div>
               <p className="text-[11px] font-semibold text-ink-muted">
-                {level.data?.level === "L3"
+                {level.data?.level === 3
                   ? "Level 3 gives priority access to high-tier direct offers."
-                  : level.data?.level === "L2"
+                  : level.data?.level === 2
                     ? `Level 3 needs ${L3_REVIEWS} completed projects averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`
                     : `Level 2 needs ${L2_REVIEWS} completed projects averaging ${TARGET_AVERAGE.toFixed(1)} or more. You have ${level.data?.count ?? 0}${average != null ? ` at ${average.toFixed(1)}` : ""}.`}
               </p>

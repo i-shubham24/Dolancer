@@ -136,12 +136,11 @@ const TONE_TEXT: Record<StatusTone, string> = {
 const STEPS = ["Accepted", "Working", "With supervisor", "Approved", "Paid"] as const;
 
 /** Where a task stands in its life, as an index into STEPS. */
-function stepFor(status: DoerProject["status"]): number {
-  // "paid" is ready to start but not started, so it is still at Accepted.
-  if (status === "claimed" || status === "quoted" || status === "paid") return 0;
+function stepFor(status: DoerProject["status"], doerStatus?: DoerProject["doerStatus"]): number {
+  if (doerStatus === "not_started") return 0;
   if (status === "in_progress") return 1;
   if (status === "in_review" || status === "delivered") return 2;
-  if (status === "approved") return 3;
+  if (status === "completed") return 3;
   return 0;
 }
 

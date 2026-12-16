@@ -1,12 +1,27 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
+
+vi.hoisted(() => {
+  vi.stubEnv("VITE_BACKEND_MODE", "rest");
+  vi.stubEnv("VITE_API_BASE_URL", "https://api.example.test/api/v1");
+  vi.stubGlobal("__DOLANCER_DEMO__", false);
+});
+
+import {
+  normalizeAvailability,
+  normalizeCategorySlug,
+  normalizeDoerLevel,
+  normalizeDoerStatus,
+  normalizeProjectStatus,
+} from "@/api/adapters";
 import { mapChatMessage } from "@/features/chat/api";
 import { computeSection194JTds, TDS_194J_THRESHOLD_PAISE } from "@/lib/fy";
 import { isDoerRole } from "@/lib/api-client";
-import { NON_DOER_ERROR } from "@/features/auth/api";
+import { NON_DOER_ERROR, verifyEmailOtp } from "@/features/auth/api";
 import { mapOfferDto } from "@/features/pool/api";
 import { mapProject } from "@/features/work/api";
+import { workbenchGates } from "@/lib/status";
 
 describe("DL-07 / DL-08 / DL-35: chat ownership and sender mapping", () => {
   it("maps sender.isOwn = true cleanly without a peer label", () => {
@@ -174,6 +189,80 @@ describe("BR-001: no client identity or quote/margin fields on offer or project 
     expect(projectJson).not.toContain("Secret Client Co");
     expect(projectJson).not.toContain("+919999988888");
     expect(projectJson).not.toContain("clientPrice");
+  });
+});
+
+describe("Dolancer Blockers: statuses, projectId for chat, listingId, availability, 2FA", () => {
+  it("normalizes statuses, categories, numeric levels, and uppercase availability without crashing", () => {
+    expect(normalizeProjectStatus("UNDER_REVIEW")).toBe("awaiting_quote");
+    expect(normalizeProjectStatus("REVISION_REQUESTED")).toBe("in_progress");
+    expect(normalizeProjectStatus("DRAFT")).toBe("DRAFT");
+    expect(normalizeProjectStatus("CUSTOM_STATE")).toBe("CUSTOM_STATE");
+    expect(normalizeDoerStatus("ACCEPTED")).toBe("not_started");
+    expect(normalizeCategorySlug("CONTENT_WRITING")).toBe("writing");
+    expect(normalizeCategorySlug("RESEARCH_BUSINESS")).toBe("research");
+    expect(normalizeDoerLevel("L2")).toBe(2);
+    expect(normalizeAvailability("BUSY")).toBe("busy");
+    expect(normalizeAvailability("AWAY")).toBe("away");
+    expect(normalizeAvailability("UNKNOWN")).toBe("available");
+  });
+
+  it("maps ACCEPTED to not_started, keeps projectId distinct from id, and enforces Start/Submit gates", () => {
+    const accepted = mapProject({
+      id: "pd-1",
+      projectId: "proj-actual-99",
+      category: "CONTENT_WRITING",
+      doerStatus: "ACCEPTED",
+      projectStatus: "IN_PROGRESS",
+      createdAt: "2026-12-15T08:00:00.000Z",
+      updatedAt: "2026-12-15T08:00:00.000Z",
+    });
+
+    expect(accepted.id).toBe("pd-1");
+    expect(accepted.projectId).toBe("proj-actual-99");
+    expect(accepted.doerStatus).toBe("not_started");
+    expect(accepted.category).toBe("writing");
+
+    const noLinkGates = workbenchGates(accepted);
+    expect(noLinkGates.canStart).toBe(false);
+    expect(noLinkGates.canSubmit).toBe(false);
+
+    const readyGates = workbenchGates({ ...accepted, workingDocUrl: "https://docs.google.com/doc/1" });
+    expect(readyGates.canStart).toBe(true);
+    expect(readyGates.canSubmit).toBe(false);
+  });
+
+  it("keeps pool listingId separate from projectId on open pool offers", () => {
+    const offer = mapOfferDto(
+      {
+        id: "listing-77",
+        projectId: "proj-55",
+        poolListingId: "listing-77",
+        category: "UI_UX_DESIGN",
+        status: "OFFERED",
+        payoutInrMinor: 350000,
+        createdAt: "2026-12-15T08:00:00.000Z",
+      },
+      "open_pool",
+    );
+    expect(offer.id).toBe("proj-55");
+    expect(offer.listingId).toBe("listing-77");
+    expect(offer.category).toBe("design");
+  });
+
+  it("handles requiresTwoFactor tempToken cleanly in verifyEmailOtp", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({ verified: true, userExists: true, requiresTwoFactor: true, tempToken: "t-2fa" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    const outcome = await verifyEmailOtp("doer@example.com", "123456", false);
+    expect(outcome).toEqual({ status: "needs_2fa", email: "doer@example.com", tempToken: "t-2fa" });
+    vi.unstubAllGlobals();
   });
 });
 

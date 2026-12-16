@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -48,9 +48,19 @@ function seoPages(): Plugin {
   };
 }
 
+function isDemoBuild(command: "build" | "serve", mode: string): boolean {
+  const raw = (loadEnv(mode, process.cwd(), "VITE_").VITE_BACKEND_MODE ?? "").trim().toLowerCase();
+  if (raw === "demo") return true;
+  if (raw === "rest" || mode === "rest") return false;
+  return command === "serve" || mode === "demo";
+}
+
 // Tailwind v4 runs through its own Vite plugin. There is deliberately no
 // postcss.config.js: the legacy PostCSS pipeline is not used anywhere here.
-export default defineConfig({
+export default defineConfig(({ command, mode }) => ({
+  define: {
+    __DOLANCER_DEMO__: JSON.stringify(isDemoBuild(command, mode)),
+  },
   plugins: [react(), tailwindcss(), seoPages()],
   resolve: {
     alias: {
@@ -79,4 +89,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

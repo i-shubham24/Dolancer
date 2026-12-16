@@ -21,15 +21,19 @@ const RULES = [
   [/–/g, "an en dash (use a comma, period or colon)"],
   // A double hyphen is how an em dash usually sneaks back in.
   [/\s--\s/g, "a double hyphen standing in for a dash"],
+  [/\b(?:PRJ|PAY|AUTH|SUB|SUP|CR|DM|FND|CH|ACC|NT|SP|DO)-\d{2,4}\b/g, "an internal ticket code in UI copy"],
 ];
 
 const findings = [];
 
 function scanFile(full) {
   if (!SCAN_EXT.has(extname(full))) return;
+  if (full.includes("__tests__")) return;
   const text = readFileSync(full, "utf8");
   const lines = text.split(/\r?\n/);
   lines.forEach((line, index) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
     for (const [pattern, label] of RULES) {
       pattern.lastIndex = 0;
       if (pattern.test(line)) {

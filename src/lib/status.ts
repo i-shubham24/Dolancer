@@ -1,47 +1,38 @@
-import type { ProjectStatus } from "@/types/database";
+import type { DoerProjectStatus, ProjectStatus } from "@/types/database";
 import type { StatusTone, WorkBucket } from "@/types/domain";
 import { ACTIVE_STATUSES, CLOSED_STATUSES } from "./constants";
 
-/**
- * Doer-facing status copy.
- *
- * "paid" reads as "Ready to start", never as anything about money. The doer's
- * payout is fixed at claim time and has nothing to do with the client's payment
- * clearing; conflating the two would leak the shape of the client-side flow.
- */
-const DISPLAY: Record<ProjectStatus, { tone: StatusTone; label: string }> = {
-  draft: { tone: "assigned", label: "Assigned" },
-  submitted: { tone: "assigned", label: "Assigned" },
-  claimed: { tone: "assigned", label: "Assigned" },
-  quoted: { tone: "assigned", label: "Assigned" },
-  paid: { tone: "assigned", label: "Ready to start" },
+const DISPLAY: Record<string, { tone: StatusTone; label: string }> = {
+  DRAFT: { tone: "assigned", label: "Draft" },
+  awaiting_quote: { tone: "assigned", label: "Awaiting quote" },
+  awaiting_payment: { tone: "assigned", label: "Awaiting payment" },
   in_progress: { tone: "progress", label: "In progress" },
   in_review: { tone: "review", label: "With your supervisor" },
   delivered: { tone: "review", label: "Awaiting approval" },
-  approved: { tone: "approved", label: "Approved" },
+  completed: { tone: "approved", label: "Completed" },
   cancelled: { tone: "changes", label: "Cancelled" },
 };
 
-/**
- * A missing working link is a STATE, not a failed validation.
- *
- * This is the single most useful pattern borrowed from how Fiverr models an order
- * that is waiting on requirements. Surfacing "Link needed" as a badge on the card
- * and in the workbench header means the doer discovers the blocker while scanning
- * their list, rather than by pressing a button and being refused. The blocker
- * becomes something to resolve rather than an error they triggered.
- */
 export function statusDisplay(
   status: ProjectStatus,
   workingDocUrl?: string | null,
+  doerStatus?: DoerProjectStatus | null,
 ): { tone: StatusTone; label: string } {
+  if (doerStatus === "not_started") {
+    return workingDocUrl?.trim()
+      ? { tone: "assigned", label: "Ready to start" }
+      : { tone: "changes", label: "Link needed" };
+  }
+  if (doerStatus === "changes_requested") {
+    return { tone: "changes", label: "Changes requested" };
+  }
   if (status === "in_progress" && !workingDocUrl?.trim()) {
     return { tone: "changes", label: "Link needed" };
   }
-  return DISPLAY[status] ?? { tone: "assigned", label: "Assigned" };
+  return DISPLAY[status] ?? { tone: "assigned", label: String(status) };
 }
 
-export function bucketStatuses(bucket: WorkBucket): readonly ProjectStatus[] {
+export function bucketStatuses(bucket: WorkBucket): readonly string[] {
   return bucket === "active" ? ACTIVE_STATUSES : CLOSED_STATUSES;
 }
 
@@ -52,21 +43,28 @@ export function isActiveStatus(status: ProjectStatus): boolean {
 /**
  * Which workbench actions are available.
  *
- * The working-link rule (PRD FR-DO-012, BR-018): Working artefacts are created and
- * owned by company workspace accounts, never by a doer's personal account. The
- * supervisor provides the link, and the doer cannot start work until it is present.
+ * The working-link rule (PRD FR-DO-012, BR-018): the supervisor provides the workspace link,
+ * Start requires the link, and Submit requires Start (`in_progress` / `changes_requested`).
  */
-export function workbenchGates(project: { status: ProjectStatus; workingDocUrl: string | null }) {
+export function workbenchGates(project: {
+  status: ProjectStatus;
+  doerStatus?: DoerProjectStatus | null;
+  workingDocUrl: string | null;
+}) {
   const hasWorkingDoc = Boolean(project.workingDocUrl?.trim());
+  const isNotStarted = project.doerStatus === "not_started";
+  const isWorking =
+    !isNotStarted &&
+    (project.doerStatus === "in_progress" ||
+      project.doerStatus === "changes_requested" ||
+      project.status === "in_progress");
+
   return {
     hasWorkingDoc,
     canSetWorkingDoc: false, // PRD BR-018: Supervisor sets this, not the doer.
-    canStart: project.status === "paid" && hasWorkingDoc,
-    canSetProgress: hasWorkingDoc && ["in_progress", "in_review"].includes(project.status),
-    canSubmit: hasWorkingDoc && project.status === "in_progress",
-    /**
-     * Stated as a consequence, not a refusal.
-     */
+    canStart: isNotStarted && project.status === "in_progress" && hasWorkingDoc,
+    canSetProgress: hasWorkingDoc && (isWorking || project.status === "in_review"),
+    canSubmit: hasWorkingDoc && isWorking && project.status === "in_progress",
     blockedReason: hasWorkingDoc
       ? null
       : "Waiting for your supervisor to set up the company workspace. You can start work once the link appears.",
@@ -75,22 +73,18 @@ export function workbenchGates(project: { status: ProjectStatus; workingDocUrl: 
 
 export type TimelineStep = "offer" | "accepted" | "working" | "review" | "approved";
 
-/**
- * Where a task sits on the five-step timeline. "paid" is Ready to start, so it is
- * the Accepted step, never Approved: the doer has said yes but not begun.
- */
-export function timelineStep(status: ProjectStatus): TimelineStep {
+export function timelineStep(
+  status: ProjectStatus,
+  doerStatus?: DoerProjectStatus | null,
+): TimelineStep {
+  if (doerStatus === "not_started") return "accepted";
   switch (status) {
-    case "claimed":
-    case "quoted":
-    case "paid":
-      return "accepted";
     case "in_progress":
       return "working";
     case "in_review":
     case "delivered":
       return "review";
-    case "approved":
+    case "completed":
       return "approved";
     default:
       return "offer";

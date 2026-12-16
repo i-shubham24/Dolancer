@@ -7,12 +7,12 @@ import {
   isDoerRole,
   onAuthSessionChange,
   readStoredSession,
-  refreshAccessToken,
   setStoredSession,
   type AuthSession,
   type AuthUser,
 } from "@/lib/api-client";
-import { demoAuth, isDemo } from "@/lib/demo-auth";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoAuth } from "@/lib/demo-load";
 
 interface AuthContextValue {
   session: AuthSession | null;
@@ -21,6 +21,8 @@ interface AuthContextValue {
   loading: boolean;
   /** Role returned by /api/v1/auth/me (e.g. "doer", "user", "admin"). */
   role: string | null;
+  /** True when the account is suspended (read-only access, offers and work disabled). */
+  isSuspended: boolean;
 }
 
 const AuthContext = createContext<AuthContextValue>({
@@ -28,20 +30,35 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   loading: true,
   role: null,
+  isSuspended: false,
 });
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const queryClient = useQueryClient();
   const lastUser = useRef<string | null>(null);
   const [session, setSession] = useState<AuthSession | null>(() =>
-    isDemo() ? demoAuth.getSession() : readStoredSession(),
+    isDemo() ? null : readStoredSession(),
   );
-  const [loading, setLoading] = useState(() => !isDemo());
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    if (isDemo()) return demoAuth.onChange(setSession);
-
     let active = true;
+    if (isDemo()) {
+      let unsub = () => {};
+      void loadDemoAuth().then(({ demoAuth }) => {
+        if (!active) return;
+        setSession(demoAuth.getSession());
+        setLoading(false);
+        unsub = demoAuth.onChange((next) => {
+          if (active) setSession(next);
+        });
+      });
+      return () => {
+        active = false;
+        unsub();
+      };
+    }
+
     const unsubscribe = onAuthSessionChange((next) => {
       if (!active) return;
       setSession(next);
@@ -50,28 +67,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const bootstrap = async () => {
       try {
-        let current = readStoredSession();
-        if (!current) {
-          const token = await refreshAccessToken();
-          if (token) current = readStoredSession();
+        // Always try /auth/me first (auto-refreshes via sessionStorage refresh token or HTTP-only cookie).
+        const me = await api.get<AuthUser>("/auth/me");
+        if (!active) return;
+        if (!isDoerRole(me?.role)) {
+          clearStoredSession();
+          setSession(null);
+          return;
         }
-        if (current?.accessToken) {
-          const me = await api.get<AuthUser>("/auth/me");
-          if (!active) return;
-          if (!isDoerRole(me?.role)) {
-            clearStoredSession();
-            setSession(null);
-            return;
-          }
-          setStoredSession({
-            ...current,
-            user: { ...current.user, ...me },
-          });
-        } else if (active) {
+        const current = readStoredSession();
+        setStoredSession({
+          accessToken: current?.accessToken ?? "",
+          refreshToken: current?.refreshToken ?? null,
+          user: { ...(current?.user ?? {}), ...me },
+        });
+      } catch {
+        if (active) {
+          clearStoredSession();
           setSession(null);
         }
-      } catch {
-        if (active) clearStoredSession();
       } finally {
         if (active) setLoading(false);
       }
@@ -108,6 +122,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       user: session?.user ?? null,
       loading,
       role: isDemo() ? (session ? "doer" : null) : (isDoerRole(session?.user?.role) ? "doer" : null),
+      isSuspended: (session?.user?.status ?? "").toUpperCase() === "SUSPENDED",
     }),
     [session, loading],
   );

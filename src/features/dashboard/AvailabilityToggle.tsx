@@ -4,6 +4,8 @@ import {
   MAX_ACTIVE_PROJECTS,
   type DoerAvailability,
 } from "@/stores/useAvailabilityStore";
+import { normalizeAvailability } from "@/api/adapters";
+import { useAuth } from "@/providers/AuthProvider";
 import { useAvailability } from "./queries";
 
 const DOT: Record<DoerAvailability, string> = {
@@ -23,7 +25,9 @@ const OPTIONS: { value: DoerAvailability; label: string }[] = [
  * When 3 active projects are held, "Available" cannot be selected until one closes.
  */
 export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean }) {
+  const { isSuspended } = useAuth();
   const { status, activeCount, atCap, isLoading, isSaving, setStatus } = useAvailability();
+  const safeStatus = normalizeAvailability(status);
 
   if (isLoading) {
     return (
@@ -41,7 +45,7 @@ export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean 
     return null;
   }
 
-  const copy = AVAILABILITY_COPY[status];
+  const copy = AVAILABILITY_COPY[safeStatus] ?? AVAILABILITY_COPY.busy;
   const detail = atCap
     ? `At ${activeCount}/${MAX_ACTIVE_PROJECTS} active projects (auto-busy). Switches back when one finishes.`
     : copy.detail;
@@ -56,7 +60,7 @@ export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean 
     >
       <div className="flex items-center justify-between gap-2 px-1">
         <span className="flex items-center gap-2 min-w-0">
-          <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", DOT[status])} />
+          <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", DOT[safeStatus])} />
           <span className="truncate text-[12.5px] font-extrabold tracking-[-0.01em] text-ink">
             {atCap ? "Auto-busy (3/3)" : copy.label}
           </span>
@@ -65,8 +69,8 @@ export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean 
 
       <div role="radiogroup" aria-label="Availability status" className="grid grid-cols-3 gap-1 rounded-lg bg-panel p-1">
         {OPTIONS.map((option) => {
-          const selected = status === option.value;
-          const disabled = isSaving || (option.value === "available" && atCap);
+          const selected = safeStatus === option.value;
+          const disabled = isSuspended || isSaving || (option.value === "available" && atCap);
           return (
             <button
               key={option.value}

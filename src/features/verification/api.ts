@@ -1,6 +1,7 @@
 import { api } from "@/lib/api-client";
 import { track } from "@/lib/analytics";
-import { demo, demoApproveKycSoon, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { checkFileContent, redrawImage } from "@/lib/input-safety";
 import { savePayoutMethod, sendPayoutCode } from "@/features/payouts/api";
 import type { KycStatus } from "@/types/database";
@@ -62,10 +63,17 @@ export async function prepareIdentityFile(file: File): Promise<{ file: File } | 
 }
 
 export async function fetchKycStatus(): Promise<KycStatus> {
-  if (isDemo()) return demoRespond(() => demo.kyc);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.kyc);
+  }
 
   const res = await api.get<{ status?: string }>("/doer/verification");
-  return mapVerificationStatus(res?.status);
+  const mapped = mapVerificationStatus(res?.status);
+  if (mapped === "approved") {
+    track("verification_approved", { hours_to_approve: 0 });
+  }
+  return mapped;
 }
 
 async function uploadIdentityDocument(type: "PAN" | "PHOTO_ID", file: File): Promise<string> {
@@ -122,6 +130,7 @@ export async function submitKyc(input: {
       input.payoutOtpCode?.trim() || "123456",
       null,
     );
+    const { demo, demoApproveKycSoon, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.kyc = "submitted";
       demoApproveKycSoon();

@@ -3,7 +3,6 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { CalendarClock, ChevronDown, Hourglass, Info, Lock, ShieldCheck, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/input";
 import { CategoryTile } from "@/components/app/ui";
 import { LineTexture } from "@/components/app/LineTexture";
 import { cn } from "@/lib/cn";
@@ -12,7 +11,16 @@ import { relativeDeadline } from "@/lib/datetime";
 import { taskTitle } from "@/lib/task-title";
 import { formatDayShort, formatTime } from "@/features/calendar/dates";
 import type { PoolOffer } from "@/types/domain";
+import { type DeclineReasonCode } from "./api";
 import { useClaimProject, useDeclineOffer } from "./queries";
+
+const DECLINE_REASONS: Array<{ code: DeclineReasonCode; label: string }> = [
+  { code: "not_my_area", label: "Not my area" },
+  { code: "schedule_full", label: "Schedule is full" },
+  { code: "payout_low", label: "Payout too low" },
+  { code: "deadline_tight", label: "Deadline too tight" },
+  { code: "other", label: "Other" },
+];
 
 /** The brief without its headline, which is already the drawer's title. */
 function briefParagraphs(brief: string | null): string[] {
@@ -43,7 +51,7 @@ export function ClaimDrawer({
   const reduceMotion = useReducedMotion();
   const [confirming, setConfirming] = useState(false);
   const [declining, setDeclining] = useState(false);
-  const [reason, setReason] = useState("");
+  const [reasonCode, setReasonCode] = useState<DeclineReasonCode | undefined>(undefined);
   const [briefOpen, setBriefOpen] = useState(false);
   const accept = useClaimProject();
   const decline = useDeclineOffer();
@@ -55,7 +63,7 @@ export function ClaimDrawer({
   function close() {
     setConfirming(false);
     setDeclining(false);
-    setReason("");
+    setReasonCode(undefined);
     setBriefOpen(false);
     onOpenChange(false);
   }
@@ -65,6 +73,7 @@ export function ClaimDrawer({
     try {
       const result = await accept.mutateAsync({
         id: shown.id,
+        listingId: shown.listingId ?? shown.id,
         offerId: shown.offerId,
         source: shown.source,
         termsVersion: shown.termsVersion,
@@ -78,7 +87,7 @@ export function ClaimDrawer({
   async function handleDecline() {
     if (!shown?.offerId) return;
     try {
-      const result = await decline.mutateAsync({ offerId: shown.offerId, reason });
+      const result = await decline.mutateAsync({ offerId: shown.offerId, reasonCode });
       if (result.ok || result.kind === "rejected") close();
     } catch {
       // The mutation's own error handler has already told the doer; keep the drawer open.
@@ -278,17 +287,26 @@ export function ClaimDrawer({
                     </>
                   ) : declining ? (
                     <>
-                      <label className="block text-xs font-bold text-ink-2" htmlFor="decline-reason">
+                      <p className="text-xs font-bold text-ink-2">
                         Why not? <span className="font-semibold text-ink-muted">Optional, only your supervisor sees it.</span>
-                      </label>
-                      <Textarea
-                        id="decline-reason"
-                        rows={2}
-                        maxLength={500}
-                        value={reason}
-                        onChange={(event) => setReason(event.target.value)}
-                        placeholder="For example: the deadline is too tight for me this week."
-                      />
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {DECLINE_REASONS.map((opt) => (
+                          <button
+                            key={opt.code}
+                            type="button"
+                            onClick={() => setReasonCode(reasonCode === opt.code ? undefined : opt.code)}
+                            className={cn(
+                              "min-h-[36px] rounded-full border px-3 py-1 text-xs font-bold transition",
+                              reasonCode === opt.code
+                                ? "border-primary bg-accent-soft text-primary-ink"
+                                : "border-border-subtle bg-card text-ink-2 hover:bg-panel",
+                            )}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
                       <div className="grid grid-cols-2 gap-2.5">
                         <Button variant="outline" onClick={() => setDeclining(false)} disabled={decline.isPending}>
                           Back

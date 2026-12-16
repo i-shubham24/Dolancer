@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { io, type Socket } from "socket.io-client";
 import { getAccessToken, onAuthSessionChange } from "./api-client";
-import { isDemo } from "./demo-data";
+import { isDemo } from "./demo-mode";
 import { env } from "./env";
 
 /**
@@ -14,7 +14,13 @@ import { env } from "./env";
 
 type Listener = (payload: unknown) => void;
 
-const MESSAGE_EVENTS = ["message:new", "message:updated", "message:removed"] as const;
+const MESSAGE_EVENTS = [
+  "message:new",
+  "message:updated",
+  "message:removed",
+  "moderation:held",
+  "moderation:resolved",
+] as const;
 const PROJECT_EVENT = "doer-project:updated";
 const GLOBAL_EVENTS = [
   "notification:new",

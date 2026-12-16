@@ -1,5 +1,6 @@
 import { ApiError, api } from "@/lib/api-client";
-import { DEMO_USER_ID, demo, demoId, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import type { TicketStatus } from "@/types/database";
 
 export const TICKET_CATEGORIES = [
@@ -60,6 +61,7 @@ function mapTicketStatus(raw: string | undefined): TicketStatus {
 
 export async function fetchTickets(): Promise<Ticket[]> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() =>
       [...demo.tickets].sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
     );
@@ -79,6 +81,7 @@ export async function fetchTickets(): Promise<Ticket[]> {
 
 export async function fetchTicket(ticketId: string): Promise<Ticket | null> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => demo.tickets.find((ticket) => ticket.id === ticketId) ?? null);
   }
 
@@ -101,7 +104,10 @@ export async function fetchTicket(ticketId: string): Promise<Ticket | null> {
 }
 
 export async function fetchTicketMessages(ticketId: string): Promise<TicketMessage[]> {
-  if (isDemo()) return demoRespond(() => demo.ticketMessages[ticketId] ?? []);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.ticketMessages[ticketId] ?? []);
+  }
 
   const row = await api.get<TicketDto>(`/tickets/${encodeURIComponent(ticketId)}`);
   return row?.messages ?? [];
@@ -115,6 +121,7 @@ export async function openTicket(input: {
   projectTitle?: string;
 }): Promise<string> {
   if (isDemo()) {
+    const { DEMO_USER_ID, demo, demoId, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const ticketId = demoId("tk");
       const createdAt = new Date().toISOString();
@@ -140,14 +147,12 @@ export async function openTicket(input: {
     issueType: string;
     description: string;
     projectId?: string;
-    projectTitle?: string;
   } = {
     subject: input.subject.trim(),
     issueType: categoryLabel,
     description: input.body.trim(),
   };
   if (input.projectId) payload.projectId = input.projectId;
-  if (input.projectTitle) payload.projectTitle = input.projectTitle;
 
   const res = await api.post<{ id: string }>("/tickets", payload);
   if (!res?.id) throw new Error("The ticket was not created.");
@@ -156,6 +161,7 @@ export async function openTicket(input: {
 
 export async function replyToTicket(ticketId: string, body: string): Promise<void> {
   if (isDemo()) {
+    const { DEMO_USER_ID, demo, demoId, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       (demo.ticketMessages[ticketId] ??= []).push({
         id: demoId("ticket-message"),

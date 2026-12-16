@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api-client";
 import { internalPath } from "@/lib/safe-next";
-import { demo, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { qk } from "@/lib/query-keys";
 
 const TEMPLATES: Record<string, string> = {
@@ -61,6 +62,7 @@ interface NotificationDto {
 
 export async function fetchNotifications(): Promise<Notification[]> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() =>
       demo.notifications.map((row) => ({
         id: row.id,
@@ -95,6 +97,7 @@ export async function fetchNotifications(): Promise<Notification[]> {
 
 export async function markAllRead(): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const readAt = new Date().toISOString();
       for (const row of demo.notifications) row.read_at ??= readAt;
@@ -106,6 +109,7 @@ export async function markAllRead(): Promise<void> {
 
 export async function markRead(id: string): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const row = demo.notifications.find((item) => item.id === id);
       if (row) row.read_at ??= new Date().toISOString();
@@ -118,7 +122,10 @@ export async function markRead(id: string): Promise<void> {
 let demoPrefs: NotificationPreferences = { emailEnabled: true, pushEnabled: false };
 
 export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
-  if (isDemo()) return demoRespond(() => demoPrefs);
+  if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
+    return demoRespond(() => demoPrefs);
+  }
   try {
     const res = await api.get<{
       emailNotifications?: boolean;
@@ -137,6 +144,7 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
 
 export async function updateNotificationPreferences(next: NotificationPreferences): Promise<NotificationPreferences> {
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demoPrefs = { ...next };
       return demoPrefs;

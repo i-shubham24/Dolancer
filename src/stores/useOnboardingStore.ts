@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { isDemo } from "@/lib/demo-auth";
+import { isDemo } from "@/lib/demo-mode";
 
 /**
  * The setup step the server does not record: agreeing to the guidelines.

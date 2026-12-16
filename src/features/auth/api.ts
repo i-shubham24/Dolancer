@@ -12,7 +12,8 @@ import {
   setStoredSession,
   type AuthUser,
 } from "@/lib/api-client";
-import { demo, demoAuth, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoAuth, loadDemoData } from "@/lib/demo-load";
 
 export const TERMS_VERSION = "dolancer-tos-2026-12";
 export const PRIVACY_VERSION = "dolancer-privacy-2026-12";
@@ -29,12 +30,14 @@ export const NON_DOER_ERROR = "This account can't be used on Dolancer.";
 export async function sendEmailOtp(
   email: string,
   shouldCreateUser: boolean,
+  captchaToken?: string | null,
 ): Promise<void> {
   await api.post(
     "/auth/request-code",
     {
       email,
       purpose: shouldCreateUser ? "DOLANCER_SIGNUP" : "LOGIN",
+      ...(captchaToken ? { captchaToken } : {}),
     },
     { skipAuth: true, skipRefresh: true },
   );
@@ -47,14 +50,17 @@ interface VerifyCodeResponse {
   accessToken?: string;
   refreshToken?: string | null;
   user?: AuthUser;
+  requires2FA?: boolean;
   requiresTwoFactor?: boolean;
   twoFactorRequired?: boolean;
   mfaRequired?: boolean;
+  tempToken?: string;
 }
 
 export type VerifyOtpResult =
   | { status: "authenticated" }
-  | { status: "needs_signup" };
+  | { status: "needs_signup" }
+  | { status: "needs_2fa"; email: string; tempToken: string };
 
 export async function verifyEmailOtp(
   email: string,
@@ -76,9 +82,12 @@ export async function verifyEmailOtp(
       setSignupContext(res.signupToken, email);
       return { status: "needs_signup" };
     }
-    throw new Error(
-      "Account creation via email OTP is not enabled on the backend yet (AUTH-002). Please contact support or ask the backend team to enable signupToken.",
-    );
+    throw new Error("Account creation via email code is not available yet. Please try again later.");
+  }
+
+  const pending2fa = Boolean(res?.requires2FA || res?.requiresTwoFactor || res?.twoFactorRequired || res?.mfaRequired);
+  if (pending2fa && res?.tempToken && !res?.accessToken) {
+    return { status: "needs_2fa", email, tempToken: res.tempToken };
   }
 
   if (!res?.accessToken) {
@@ -86,7 +95,6 @@ export async function verifyEmailOtp(
   }
 
   let user = res.user;
-  const pending2fa = Boolean(res.requiresTwoFactor || res.twoFactorRequired || res.mfaRequired);
 
   if (!user?.id) {
     setStoredSession({
@@ -145,6 +153,7 @@ export async function signInWithGoogle(): Promise<void> {
 
 export async function forgotPassword(email: string): Promise<void> {
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     await demoRespond(() => null);
     return;
   }
@@ -153,6 +162,7 @@ export async function forgotPassword(email: string): Promise<void> {
 
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     await demoRespond(() => null);
     return;
   }
@@ -164,20 +174,28 @@ export async function refreshAuthSession(): Promise<void> {
   await refreshAccessToken();
 }
 
-/** Demo mode only. Signs in as the sample doer. */
-export function signInDemo(): void {
+export async function signInDemo(): Promise<void> {
   demoMfa.passed = false;
   saveDemoMfa();
+  const { demoAuth } = await loadDemoAuth();
   demoAuth.signIn();
 }
 
 export async function signOut(): Promise<void> {
   if (isDemo()) {
+    const { demoAuth } = await loadDemoAuth();
     demoAuth.signOut();
     return;
   }
+  const current = readStoredSession();
+  const headers: Record<string, string> = {};
+  if (current?.accessToken) headers.Authorization = `Bearer ${current.accessToken}`;
   try {
-    await api.post("/auth/logout", {}, { skipRefresh: true });
+    await api.post(
+      "/auth/logout",
+      current?.refreshToken ? { refreshToken: current.refreshToken } : {},
+      { skipRefresh: true, headers },
+    );
   } catch {
     // Always clear client session even if the server request fails.
   } finally {
@@ -206,6 +224,7 @@ export async function completeDoerSignup(input: {
   referralCode?: string | null;
 }): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.profile.full_name = input.fullName;
       demo.profile.country = input.country.toUpperCase();
@@ -274,7 +293,7 @@ export async function completeDoerSignup(input: {
     await api.post("/doer/terms/accept", {
       documentVersion: TERMS_VERSION,
       privacyVersion: PRIVACY_VERSION,
-    }).catch(() => undefined);
+    });
   }
 
   await api.patch("/doer/profile", {
@@ -297,7 +316,10 @@ export async function completeDoerSignup(input: {
 
 /** Country is set once at signup and keeps timezone and tax rules accurate. Payouts are INR only. */
 export async function fetchMyCountry(): Promise<string | null> {
-  if (isDemo()) return demoRespond(() => demo.profile.country);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.profile.country);
+  }
   const profile = await api.get<DoerProfileDto>("/doer/profile");
   const value = profile?.country;
   if (!value || value === "XX") return null;
@@ -319,6 +341,7 @@ export async function destinationAfterSignIn(next: string): Promise<string> {
 
 export async function setMyCountry(code: string): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.profile.country = code.toUpperCase();
     });
@@ -331,6 +354,7 @@ export async function updateProfileBasics(input: {
   whatsapp: string | null;
 }): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       demo.profile.full_name = input.fullName;
       demo.profile.whatsapp = input.whatsapp;
@@ -387,7 +411,8 @@ export async function enrollMfaTotp(): Promise<{
   totp: { qr_code: string; secret: string; uri: string };
 }> {
   if (isDemo()) {
-    const uri = "otpauth://totp/Dolancer:demo@dolancer.com?secret=DEMOAUTHENTICATORSECRET123&issuer=Dolancer";
+    const { DEMO_MFA_SETUP } = await loadDemoData();
+    const { uri, secret } = DEMO_MFA_SETUP;
     let qr_code = "";
     try {
       qr_code = await QRCode.toDataURL(uri, {
@@ -403,7 +428,7 @@ export async function enrollMfaTotp(): Promise<{
     return {
       id: "demo-mfa-factor",
       type: "totp",
-      totp: { qr_code, secret: "DEMOAUTHENTICATORSECRET123", uri },
+      totp: { qr_code, secret, uri },
     };
   }
 
@@ -434,6 +459,7 @@ export async function enrollMfaTotp(): Promise<{
 
 export async function verifyMfaChallenge(factorId: string, code: string): Promise<void> {
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     await demoRespond(() => null);
     if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit code from your app.");
     if (demoMfa.factor?.id === factorId) demoMfa.factor.status = "verified";
@@ -470,22 +496,14 @@ export async function unenrollMfa(factorId: string): Promise<void> {
     return;
   }
 
-  await api.delete("/auth/2fa");
-  const current = readStoredSession();
-  if (current) {
-    setStoredSession({
-      ...current,
-      user: {
-        ...current.user,
-        twoFactorEnabled: false,
-        mfaVerified: true,
-      },
-    });
-  }
+  throw new Error("Disabling two-factor authentication is not available yet. Contact support for help.");
 }
 
 export async function listMfaFactors(): Promise<Array<{ id: string; status: string; factor_type: string }>> {
-  if (isDemo()) return demoRespond(() => (demoMfa.factor ? [{ ...demoMfa.factor, factor_type: "totp" }] : []));
+  if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
+    return demoRespond(() => (demoMfa.factor ? [{ ...demoMfa.factor, factor_type: "totp" }] : []));
+  }
   const me = await api.get<AuthUser>("/auth/me");
   if (!me?.twoFactorEnabled) return [];
   return [{ id: "totp", status: "verified", factor_type: "totp" }];

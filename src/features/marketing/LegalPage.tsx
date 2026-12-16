@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api } from "@/lib/api-client";
-import { demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { formatDate } from "@/lib/datetime";
 import { cn } from "@/lib/cn";
 import { Skeleton, LoadingAnnounce } from "@/components/brutal/Skeleton";
@@ -10,7 +11,10 @@ import { CONTACT } from "./content";
 import { LEGAL_PAGES, LOCAL_DOCUMENTS, isLegalKind, type LegalDocument, type LegalKind } from "./legal-documents";
 
 async function fetchLegalDocument(kind: LegalKind): Promise<LegalDocument | null> {
-  if (isDemo()) return demoRespond(() => LOCAL_DOCUMENTS[kind]);
+  if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
+    return demoRespond(() => LOCAL_DOCUMENTS[kind]);
+  }
 
   try {
     const doc = await api.get<LegalDocument>(`/public/legal/${encodeURIComponent(kind)}`, {

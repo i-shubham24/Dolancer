@@ -1,5 +1,6 @@
 import { ApiError, api } from "@/lib/api-client";
-import { DEMO_USER_ID, demo, demoId, demoRespond, demoThreadId, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { fetchProjects } from "@/features/work/api";
 import { taskTitle } from "@/lib/task-title";
 import type { ProjectStatus } from "@/types/database";
@@ -183,8 +184,11 @@ export function mapChatMessage(projectId: string, dto: InternalMessageDto): Chat
  */
 export async function fetchThreadId(projectId: string): Promise<string | null> {
   if (isDemo()) {
+    const { demo, demoRespond, demoThreadId } = await loadDemoData();
     return demoRespond(() =>
-      demo.projects.some((project) => project.id === projectId) ? demoThreadId(projectId) : null,
+      demo.projects.some((project) => project.id === projectId || project.projectId === projectId)
+        ? demoThreadId(projectId)
+        : null,
     );
   }
 
@@ -198,7 +202,10 @@ export async function fetchThreadId(projectId: string): Promise<string | null> {
 }
 
 export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
-  if (isDemo()) return demoRespond(() => demo.messages[projectId] ?? []);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.messages[projectId] ?? []);
+  }
 
   const res = await api.get<{ items?: InternalMessageDto[]; messages?: InternalMessageDto[] } | InternalMessageDto[]>(
     `/projects/${encodeURIComponent(projectId)}/internal-messages`,
@@ -215,6 +222,7 @@ export async function sendMessage(
   attachmentIds?: string[],
 ): Promise<SendResult> {
   if (isDemo()) {
+    const { DEMO_USER_ID, demo, demoId, demoRespond } = await loadDemoData();
     return demoRespond((): SendResult => {
       (demo.messages[projectId] ??= []).push({
         id: demoId("message"),
@@ -262,7 +270,10 @@ export async function uploadChatAttachment(
 }
 
 export async function fetchAttachments(projectId: string): Promise<ChatAttachment[]> {
-  if (isDemo()) return demoRespond(() => demo.attachments[projectId] ?? []);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.attachments[projectId] ?? []);
+  }
   const messages = await fetchMessages(projectId);
   return messages.flatMap((msg) => msg.attachments ?? []);
 }
@@ -284,6 +295,7 @@ export async function fetchAttachmentBlobUrl(projectId: string, attachmentId: st
  */
 export async function fetchInbox(): Promise<InboxThread[]> {
   if (isDemo()) {
+    const { demo, demoRespond, demoThreadId } = await loadDemoData();
     return demoRespond(() => {
       const lastOf = (threadId: string) => {
         const list = demo.messages[threadId] ?? [];
@@ -331,7 +343,7 @@ export async function fetchInbox(): Promise<InboxThread[]> {
   const chats = await Promise.all(
     projects.map(async (project) => {
       try {
-        const messages = await fetchMessages(project.id);
+        const messages = await fetchMessages(project.projectId);
         const last = messages[messages.length - 1] ?? null;
         return { project, last };
       } catch {
@@ -342,11 +354,11 @@ export async function fetchInbox(): Promise<InboxThread[]> {
 
   return chats
     .map(({ project, last }): InboxThread => ({
-      id: project.id,
+      id: project.projectId,
       kind: "project",
       title: taskTitle(project),
       category: project.category,
-      projectId: project.id,
+      projectId: project.projectId,
       offerId: null,
       status: project.status,
       workingDocUrl: project.workingDocUrl,

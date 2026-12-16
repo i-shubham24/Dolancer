@@ -4,7 +4,9 @@ import { toast } from "sonner";
 import { motion, useReducedMotion } from "framer-motion";
 import { AlertTriangle, Check, Copy, Gift, Share2, UserCheck, UserPlus, Wallet } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { demo, demoRespond, isDemo, type ReferralInvitee } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
+import type { ReferralInvitee } from "@/lib/demo-data";
 import { qk } from "@/lib/query-keys";
 import { formatDate } from "@/lib/datetime";
 import { formatPaise } from "@/lib/paise";
@@ -51,7 +53,10 @@ interface ReferralsDto {
  * from `GET /api/v1/doer/referrals`.
  */
 async function fetchReferrals(): Promise<ReferralState> {
-  if (isDemo()) return demoRespond(() => demo.referrals);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.referrals);
+  }
 
   const res = await api.get<ReferralsDto>("/doer/referrals");
   return {

@@ -139,15 +139,17 @@ export interface Testimonial {
 
 export const TESTIMONIALS: Testimonial[] = [];
 
+const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
+
 export const CONTACT = {
   brand: "Dolancer",
   operator: "Assign Experts Private Limited",
-  email: "support@dolancer.in",
+  email: "support@dolancer.com",
   grievanceEmail: "grievance@assignexperts.in",
-  whatsapp: "+91 00000 00000",
+  whatsapp: (metaEnv.VITE_WHATSAPP_NUMBER ?? "").trim(),
   hours: "24 hours a day, 7 days a week",
   company: "Assign Experts Private Limited",
-  address: "[Registered Office Address], India",
-  cin: "[CIN Pending Publication]",
+  address: (metaEnv.VITE_COMPANY_ADDRESS ?? "").trim(),
+  cin: (metaEnv.VITE_COMPANY_CIN ?? "").trim(),
   jurisdiction: "Punjab, India",
 } as const;

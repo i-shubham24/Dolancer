@@ -1,6 +1,7 @@
 import { api } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
-import { demo, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import type { EarningsBalances, EarningsSummary } from "@/types/domain";
 
 export interface LedgerRow {
@@ -48,14 +49,21 @@ export interface TdsCertificate {
   issuedAt?: string;
 }
 
+export async function fetchEarningsPayload(): Promise<EarningsApiDto> {
+  return api.get<EarningsApiDto>("/doer/earnings");
+}
+
 /**
  * Earnings summary from `GET /api/v1/doer/earnings` (available/pending/lifetime balances,
  * gross, Section 194J TDS withheld, and net payouts).
  */
 export async function fetchEarningsSummary(): Promise<EarningsSummary> {
-  if (isDemo()) return demoRespond(() => demo.earnings);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.earnings);
+  }
 
-  const data = await api.get<EarningsApiDto>("/doer/earnings");
+  const data = await fetchEarningsPayload();
   const payouts = data?.payouts ?? [];
   const grossFromPayouts = payouts.reduce(
     (sum, row) => sum + toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
@@ -86,11 +94,17 @@ export async function fetchEarningsSummary(): Promise<EarningsSummary> {
 }
 
 export async function fetchLedger(): Promise<LedgerRow[]> {
-  if (isDemo()) return demoRespond(() => demo.ledger);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.ledger);
+  }
 
-  const data = await api.get<EarningsApiDto>("/doer/earnings");
+  const data = await fetchEarningsPayload();
   return (data?.payouts ?? [])
-    .filter((row) => row.status !== "withheld" && row.status !== "failed")
+    .filter((row) => {
+      const st = (row.status ?? "").trim().toLowerCase();
+      return st !== "withheld" && st !== "failed";
+    })
     .map((row) => ({
       id: row.id,
       projectId: row.projectId,
@@ -111,7 +125,10 @@ export async function fetchEarningsStatementCsv(fy: string): Promise<Blob> {
 }
 
 export async function fetchTdsCertificates(): Promise<TdsCertificate[]> {
-  if (isDemo()) return demoRespond(() => []);
+  if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
+    return demoRespond(() => []);
+  }
   const res = await api.get<{ items?: TdsCertificate[] } | TdsCertificate[]>("/doer/earnings/tds-certificates");
   return Array.isArray(res) ? res : (res?.items ?? []);
 }

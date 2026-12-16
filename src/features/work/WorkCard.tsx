@@ -52,10 +52,10 @@ function Ring({ value, tone }: { value: number; tone: string }) {
 /** One task as a card: what it is, where it stands, when it is due, what it pays. */
 export function WorkCard({ project }: { project: DoerProject }) {
   const reduceMotion = useReducedMotion();
-  const status = statusDisplay(project.status, project.workingDocUrl);
-  const closed = project.status === "approved" || project.status === "cancelled";
+  const status = statusDisplay(project.status, project.workingDocUrl, project.doerStatus);
+  const closed = project.status === "completed" || project.status === "cancelled";
   const review = project.status === "in_review" || project.status === "delivered";
-  const progress = review || project.status === "approved" ? 100 : Math.max(0, Math.min(100, project.progressPct));
+  const progress = review || project.status === "completed" ? 100 : Math.max(0, Math.min(100, project.progressPct));
   const urgency = deadlineUrgency(project.deliveryAt);
 
   return (
@@ -84,7 +84,7 @@ export function WorkCard({ project }: { project: DoerProject }) {
 
         <div className="mt-auto flex items-center gap-3 rounded-2xl bg-panel/60 p-2.5">
           {project.status === "cancelled" ? null : (
-            <Ring value={progress} tone={project.status === "approved" ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"} />
+            <Ring value={progress} tone={project.status === "completed" ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"} />
           )}
           <div className="min-w-0 flex-1">
             {/* Once it is submitted, the deadline is met: a countdown or "Overdue" no longer applies. */}

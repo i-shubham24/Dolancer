@@ -25,12 +25,14 @@ export type RpcResult<T> =
 export class ApiError extends Error {
   status: number;
   code: string | null;
+  retryAfterSeconds?: number;
 
-  constructor(status: number, message: string, code: string | null = null) {
+  constructor(status: number, message: string, code: string | null = null, retryAfterSeconds?: number) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -38,10 +40,35 @@ export function isDoerRole(role: string | null | undefined): boolean {
   return typeof role === "string" && role.trim().toLowerCase() === "doer";
 }
 
+export function readXsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|;\s*)XSRF-TOKEN=([^;]+)/);
+  return match?.[1] ? decodeURIComponent(match[1]) : null;
+}
+
+const REFRESH_KEY = "dolancer.refresh";
+
+function readRefreshToken(): string | null {
+  try {
+    return typeof sessionStorage !== "undefined" ? sessionStorage.getItem(REFRESH_KEY) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeRefreshToken(token: string | null): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (token) sessionStorage.setItem(REFRESH_KEY, token);
+    else sessionStorage.removeItem(REFRESH_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
 /**
- * In-memory session store (NFR-011 / DL-27): access tokens are kept in JavaScript
- * memory rather than browser storage so scripts cannot harvest persisted tokens.
- * HTTP-only cookies handle cross-reload persistence when /auth/refresh runs.
+ * Access token stays strictly in memory; refresh token sits in sessionStorage at most
+ * until HTTP-only cookie sessions land (NFR-011).
  */
 let memorySession: AuthSession | null = null;
 let pendingSignup: { token: string; email: string } | null = null;
@@ -85,11 +112,18 @@ export function readStoredSession(): AuthSession | null {
 
 export function setStoredSession(session: AuthSession | null): void {
   memorySession = session;
+  writeRefreshToken(session?.refreshToken ?? null);
   notifyAuth(session);
 }
 
 export function clearStoredSession(): void {
   purgeLegacyAuthStorage();
+  writeRefreshToken(null);
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("dolancer.ref");
+  } catch {
+    // Ignore storage errors
+  }
   pendingSignup = null;
   setStoredSession(null);
 }
@@ -115,12 +149,16 @@ let refreshInFlight: Promise<string | null> | null = null;
 async function executeRefresh(): Promise<string | null> {
   if (env.demoMode || !env.apiBaseUrl) return null;
   const current = memorySession;
+  const refreshToken = current?.refreshToken ?? readRefreshToken();
   try {
-    const body = current?.refreshToken ? JSON.stringify({ refreshToken: current.refreshToken }) : "{}";
+    const body = refreshToken ? JSON.stringify({ refreshToken }) : "{}";
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const xsrf = readXsrfToken();
+    if (xsrf) headers["X-CSRF-Token"] = xsrf;
     const response = await fetch(`${env.apiBaseUrl}/auth/refresh`, {
       method: "POST",
       credentials: "include",
-      headers: { "Content-Type": "application/json" },
+      headers,
       body,
     });
     if (!response.ok) {
@@ -195,18 +233,54 @@ function buildUrl(path: string): string {
   return `${env.apiBaseUrl}${cleanPath}`;
 }
 
+function sanitizeErrorCopy(raw: string): string {
+  return raw
+    .replace(/\/api\/v\d+\/\S+/gi, "")
+    .replace(/\bat\s+\S+\s+\([^)]+\)/g, "")
+    .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "")
+    .trim()
+    .replace(/\s+/g, " ");
+}
+
+function parseRetryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const sec = Number.parseInt(header, 10);
+  if (Number.isFinite(sec) && sec > 0) return sec;
+  const ms = Date.parse(header);
+  if (!Number.isNaN(ms)) {
+    const diff = Math.ceil((ms - Date.now()) / 1000);
+    if (diff > 0) return diff;
+  }
+  return undefined;
+}
+
 async function parseErrorResponse(response: Response): Promise<ApiError> {
+  if (response.status === 403 || response.status === 404) {
+    return new ApiError(response.status, "We couldn't find that.", null);
+  }
+  if (response.status === 429) {
+    const retryAfter = parseRetryAfter(response.headers.get("Retry-After"));
+    const msg = retryAfter
+      ? `Too many attempts. Please wait ${retryAfter} seconds and try again.`
+      : "Too many attempts. Please wait a minute and try again.";
+    return new ApiError(429, msg, "RATE_LIMITED", retryAfter);
+  }
   let payload: { message?: string | string[]; error?: string; code?: string } | null = null;
   try {
     payload = (await response.json()) as { message?: string | string[]; error?: string; code?: string };
   } catch {
     payload = null;
   }
-  const rawMessage = Array.isArray(payload?.message)
+  const raw = Array.isArray(payload?.message)
     ? payload.message.join(". ")
-    : payload?.message || payload?.error || response.statusText || `Request failed (${response.status})`;
+    : payload?.message || payload?.error || "";
+  const cleaned = sanitizeErrorCopy(raw);
+  const message =
+    response.status >= 500
+      ? "Something went wrong on our side. Please try again."
+      : cleaned || "Something went wrong. Please try again.";
   const code = typeof payload?.code === "string" ? payload.code : null;
-  return new ApiError(response.status, rawMessage, code);
+  return new ApiError(response.status, message, code);
 }
 
 interface RequestOptions {
@@ -225,6 +299,10 @@ async function rawFetch(method: string, path: string, options: RequestOptions = 
     const headers = new Headers(options.headers);
     if (!options.skipAuth && token) {
       headers.set("Authorization", `Bearer ${token}`);
+    }
+    if (method !== "GET") {
+      const xsrf = readXsrfToken();
+      if (xsrf) headers.set("X-CSRF-Token", xsrf);
     }
 
     let requestBody: BodyInit | undefined;

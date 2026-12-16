@@ -35,8 +35,8 @@ const POINTS = [
   },
   {
     icon: Scale,
-    title: "Better than agency or bidding margins",
-    body: "Traditional agencies routinely keep 50 to 70 percent. Open marketplaces charge fees while leaving you to pitch unpaid and chase invoices.",
+    title: "Clear upfront pricing without unpaid pitching",
+    body: "You never bid against other freelancers or chase client invoices. Fixed payouts are agreed before you start.",
   },
   {
     icon: ShieldCheck,

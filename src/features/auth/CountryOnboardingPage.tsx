@@ -10,11 +10,17 @@ import { StitchBadge, StitchCard, StitchColorCard } from "@/components/stitch/St
 import { completeDoerSignup, refreshAuthSession } from "./api";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
-import { isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { normalizeCategorySlug } from "@/api/adapters";
 import { cleanName, cleanPhone } from "@/lib/input-safety";
 import { safeHttpsUrlSchema } from "@/lib/validations";
 import { track } from "@/lib/analytics";
 import { CATEGORIES } from "@/features/marketing/content";
+
+const FIELD_OPTIONS = CATEGORIES.map((cat) => ({
+  slug: normalizeCategorySlug(cat.name),
+  label: cat.name,
+}));
 
 /**
  * Light onboarding (PRD §10.2) collecting identity basics, 18+ DOB, E.164 phone,
@@ -63,7 +69,7 @@ export function CountryOnboardingPage() {
   const [birthDay, setBirthDay] = useState("");
   const [birthMonth, setBirthMonth] = useState("");
   const [birthYear, setBirthYear] = useState("");
-  const [selectedFields, setSelectedFields] = useState<string[]>([CATEGORIES[0]?.name ?? "Writing & Content"]);
+  const [selectedFields, setSelectedFields] = useState<string[]>([FIELD_OPTIONS[0]?.slug ?? "writing"]);
   const [experienceTier, setExperienceTier] = useState<"NEW" | "INTERMEDIATE" | "EXPERIENCED" | "EXPERT">("INTERMEDIATE");
   const [yearsExperience, setYearsExperience] = useState("2");
   const [portfolioUrl, setPortfolioUrl] = useState("");
@@ -255,21 +261,21 @@ export function CountryOnboardingPage() {
           <div className="space-y-2">
             <Label>Fields you work in (pick at least one)</Label>
             <div className="flex flex-wrap gap-2">
-              {CATEGORIES.map((cat) => {
-                const picked = selectedFields.includes(cat.name);
+              {FIELD_OPTIONS.map((field) => {
+                const picked = selectedFields.includes(field.slug);
                 return (
                   <button
-                    key={cat.name}
+                    key={field.slug}
                     type="button"
                     aria-pressed={picked}
-                    onClick={() => toggleField(cat.name)}
+                    onClick={() => toggleField(field.slug)}
                     className={
                       picked
                         ? "min-h-[44px] rounded-full bg-primary px-3.5 py-2 text-xs font-bold text-white"
                         : "min-h-[44px] rounded-full border border-line-card bg-surface px-3.5 py-2 text-xs font-bold text-ink-2 hover:bg-panel"
                     }
                   >
-                    {cat.name}
+                    {field.label}
                   </button>
                 );
               })}

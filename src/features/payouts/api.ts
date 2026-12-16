@@ -1,8 +1,9 @@
 import { api } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
-import { demo, demoId, demoRespond, isDemo } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
+import { loadDemoData } from "@/lib/demo-load";
 import { IFSC_PATTERN, sameName } from "@/features/verification/api";
-import type { EarningsApiDto } from "@/features/earnings/api";
+import { fetchEarningsPayload } from "@/features/earnings/api";
 
 export type PayoutMethodKind = "upi" | "bank";
 
@@ -73,7 +74,10 @@ const utr = () => String(Math.floor(4e11 + Math.random() * 5e11));
 
 let demoSendingTimer: number | null = null;
 
-function demoSettleSoon() {
+function demoSettleSoon(
+  demo: Awaited<ReturnType<typeof loadDemoData>>["demo"],
+  demoId: Awaited<ReturnType<typeof loadDemoData>>["demoId"],
+) {
   if (demoSendingTimer !== null) return;
   demoSendingTimer = window.setTimeout(() => {
     for (const payout of demo.payouts) {
@@ -112,7 +116,10 @@ interface PayoutMethodDto {
 }
 
 export async function fetchPayoutMethods(): Promise<PayoutMethod[]> {
-  if (isDemo()) return demoRespond(() => demo.payoutMethods);
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => demo.payoutMethods);
+  }
 
   const res = await api.get<{ items?: PayoutMethodDto[] } | PayoutMethodDto[]>("/doer/payout-methods");
   const rows = Array.isArray(res) ? res : (res?.items ?? []);
@@ -130,19 +137,25 @@ export async function fetchPayoutMethods(): Promise<PayoutMethod[]> {
   });
 }
 
+function normalizePayoutStatus(raw: string | undefined): PayoutStatus {
+  const lower = (raw ?? "sending").trim().toLowerCase();
+  if (lower === "queued" || lower === "processing" || lower === "sending") return "sending";
+  if (lower === "paid" || lower === "completed") return "paid";
+  if (lower === "failed" || lower === "rerouted" || lower === "withheld") return lower;
+  return "sending";
+}
+
 export async function fetchPayouts(): Promise<Payout[]> {
   if (isDemo()) {
-    demoSettleSoon();
+    const { demo, demoId, demoRespond } = await loadDemoData();
+    demoSettleSoon(demo, demoId);
     return demoRespond(() => demo.payouts);
   }
 
-  const data = await api.get<EarningsApiDto>("/doer/earnings");
+  const data = await fetchEarningsPayload();
   const rows = data?.payouts ?? [];
   return rows.map((row) => {
-    const status: PayoutStatus =
-      row.status === "queued" || row.status === "processing"
-        ? "sending"
-        : (row.status ?? "sending");
+    const status = normalizePayoutStatus(row.status);
     const gross = toPaise(row.grossInrMinor ?? row.amountPaise ?? 0);
     const tds = toPaise(row.tdsInrMinor ?? 0);
     const net =
@@ -177,6 +190,7 @@ export async function checkPayoutAccount(input: NewPayoutMethod, profileName: st
 
   let holderName: string;
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     holderName = await demoRespond(() => (input.kind === "bank" ? input.holderName : profileName).trim().toUpperCase());
   } else {
     const res = await api.post<{ holderName?: string }>("/doer/payout-methods/check", input);
@@ -188,6 +202,7 @@ export async function checkPayoutAccount(input: NewPayoutMethod, profileName: st
 /** Send an email OTP before payout details change (`POST /api/v1/doer/payout-methods/code`). */
 export async function sendPayoutCode(): Promise<void> {
   if (isDemo()) {
+    const { demoRespond } = await loadDemoData();
     await demoRespond(() => null);
     return;
   }
@@ -201,6 +216,7 @@ export async function savePayoutMethod(input: NewPayoutMethod, code: string, rep
   if (!/^\d{6}$/.test(code)) throw new Error("Enter the 6-digit code.");
 
   if (isDemo()) {
+    const { demo, demoId, demoRespond } = await loadDemoData();
     await demoRespond(() => {
       const old = replaces ? demo.payoutMethods.find((method) => method.id === replaces) : undefined;
       const others = demo.payoutMethods.filter((method) => method.id !== replaces && method.kind !== input.kind);
@@ -222,9 +238,9 @@ export async function savePayoutMethod(input: NewPayoutMethod, code: string, rep
 
   const body =
     input.kind === "upi"
-      ? { method: "upi", vpa: input.vpa, code, ...(replaces ? { replaces } : {}) }
+      ? { kind: "upi", vpa: input.vpa, code, ...(replaces ? { replaces } : {}) }
       : {
-          method: "bank",
+          kind: "bank",
           accountNumber: input.accountNumber,
           ifsc: input.ifsc,
           holderName: input.holderName.trim(),
@@ -237,6 +253,7 @@ export async function savePayoutMethod(input: NewPayoutMethod, code: string, rep
 /** Set primary payout method (`POST /api/v1/doer/payout-methods/:id/primary`). */
 export async function makePrimaryMethod(id: string): Promise<void> {
   if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
     await demoRespond(() => {
       demo.payoutMethods = demo.payoutMethods
         .map((method) => ({ ...method, primary: method.id === id }))
