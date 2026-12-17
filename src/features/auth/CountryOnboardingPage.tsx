@@ -162,7 +162,7 @@ export function CountryOnboardingPage() {
     if (trimmedUrl) {
       const checkUrl = safeHttpsUrlSchema.safeParse(trimmedUrl);
       if (!checkUrl.success) {
-        setError(checkUrl.error.errors[0]?.message ?? "Enter a valid https:// portfolio URL.");
+        setError(checkUrl.error.issues[0]?.message ?? "Enter a valid https:// portfolio URL.");
         return;
       }
     }
