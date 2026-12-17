@@ -1,42 +1,53 @@
 import { Logo } from "@/components/ui/Logo";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { motion, useReducedMotion } from "framer-motion";
 import { Check, Globe2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/Select";
 import { StitchBadge, StitchCard, StitchColorCard } from "@/components/stitch/StitchPrimitives";
-import { completeDoerSignup, refreshAuthSession } from "./api";
+import { completeDoerSignup, consentGiven, CONSENT_REQUIRED, E164_PATTERN, refreshAuthSession, toE164 } from "./api";
+import { ConsentTick } from "./ConsentTick";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { isDemo } from "@/lib/demo-mode";
-import { normalizeCategorySlug } from "@/api/adapters";
 import { cleanName, cleanPhone } from "@/lib/input-safety";
 import { safeHttpsUrlSchema } from "@/lib/validations";
 import { track } from "@/lib/analytics";
-import { CATEGORIES } from "@/features/marketing/content";
-
-const FIELD_OPTIONS = CATEGORIES.map((cat) => ({
-  slug: normalizeCategorySlug(cat.name),
-  label: cat.name,
-}));
+import { SKILL_AREAS, areaSlug, skillSlug } from "@/features/skills/catalog";
 
 /**
- * Light onboarding (PRD §10.2) collecting identity basics, 18+ DOB, E.164 phone,
- * work fields, experience tier, and an initial work sample before landing directly
- * in the working dashboard. All payouts are INR only regardless of country.
+ * Fields and sub-categories come from the same taxonomy as client question sets
+ * (PRD §10.2). Until SUB-001 serves it from config, the local catalogue is used, with
+ * slugs in the SUB-001 shape (`writing-content`, `blog-writing`).
  */
-const COUNTRIES = [
-  { code: "IN", name: "India" },
-  { code: "GB", name: "United Kingdom" },
-  { code: "US", name: "United States" },
-  { code: "AE", name: "United Arab Emirates" },
-  { code: "CA", name: "Canada" },
-  { code: "AU", name: "Australia" },
-  { code: "SG", name: "Singapore" },
-  { code: "DE", name: "Germany" },
-];
+const FIELD_OPTIONS = SKILL_AREAS.map((area) => ({
+  slug: areaSlug(area.name),
+  label: area.name,
+  subs: area.skills.map((name) => ({ slug: skillSlug(name), label: name })),
+}));
+
+const PORTFOLIO_MAX_BYTES = 25 * 1024 * 1024;
+const PORTFOLIO_TYPES = /\.(pdf|png|jpe?g|webp|docx?)$/i;
+
+function portfolioFileProblem(file: File): string | null {
+  if (file.size === 0) return "That file is empty.";
+  if (file.size > PORTFOLIO_MAX_BYTES) return "Work samples must be under 25MB.";
+  if (!PORTFOLIO_TYPES.test(file.name)) return "Upload a PDF, image or Word document.";
+  return null;
+}
+
+/**
+ * Light onboarding (PRD §10.2): name, phone, 18+ date of birth, fields and
+ * sub-categories, experience, at least one work sample, and the terms, then straight
+ * to the dashboard.
+ *
+ * India only for now: payouts are INR to an Indian bank account or UPI ID, and
+ * verification needs a PAN, so a doer outside India could never be paid. DO-001 plans
+ * `COUNTRY_NOT_SUPPORTED` for other countries until product decides otherwise.
+ */
+const COUNTRY = { code: "IN", name: "India" } as const;
 
 const EXPERIENCE_TIERS = [
   { value: "NEW", label: "New (getting started)" },
@@ -54,22 +65,21 @@ const YEAR_OPTIONS = Array.from({ length: 83 }, (_, index) => String(THIS_YEAR -
 const SELECT_CLASS =
   "flex min-h-[44px] w-full items-center justify-between gap-2 rounded-xl border border-line-card bg-surface px-4 text-sm font-medium shadow-soft-sm";
 
-function normalizeE164(raw: string): string {
-  const digits = raw.replace(/[^\d+]/g, "");
-  if (digits.startsWith("+")) return digits;
-  if (/^\d{10}$/.test(digits)) return `+91${digits}`;
-  return digits ? `+${digits}` : "";
-}
+const normalizeE164 = toE164;
 
 export function CountryOnboardingPage() {
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
-  const [country, setCountry] = useState("IN");
   const [birthDay, setBirthDay] = useState("");
   const [birthMonth, setBirthMonth] = useState("");
   const [birthYear, setBirthYear] = useState("");
-  const [selectedFields, setSelectedFields] = useState<string[]>([FIELD_OPTIONS[0]?.slug ?? "writing"]);
+  const [selectedFields, setSelectedFields] = useState<string[]>([]);
+  const [selectedSubs, setSelectedSubs] = useState<string[]>([]);
+  const [portfolioFile, setPortfolioFile] = useState<File | null>(null);
+  const [adult, setAdult] = useState(false);
+  const [terms, setTerms] = useState(false);
+  const [privacy, setPrivacy] = useState(false);
   const [experienceTier, setExperienceTier] = useState<"NEW" | "INTERMEDIATE" | "EXPERIENCED" | "EXPERT">("INTERMEDIATE");
   const [yearsExperience, setYearsExperience] = useState("2");
   const [portfolioUrl, setPortfolioUrl] = useState("");
@@ -82,11 +92,24 @@ export function CountryOnboardingPage() {
   const next = safeNext(params.get("next"));
   const reduceMotion = useReducedMotion();
 
-  function toggleField(name: string) {
-    setSelectedFields((prev) =>
-      prev.includes(name) ? (prev.length > 1 ? prev.filter((item) => item !== name) : prev) : [...prev, name],
-    );
+  function toggleField(slug: string) {
+    if (selectedFields.includes(slug)) {
+      // Sub-categories are filtered by the selected fields, so they go with it.
+      const field = FIELD_OPTIONS.find((entry) => entry.slug === slug);
+      const dropped = new Set(field?.subs.map((sub) => sub.slug) ?? []);
+      setSelectedFields((prev) => prev.filter((item) => item !== slug));
+      setSelectedSubs((prev) => prev.filter((item) => !dropped.has(item)));
+    } else {
+      setSelectedFields((prev) => [...prev, slug]);
+    }
   }
+
+  function toggleSub(slug: string) {
+    setSelectedSubs((prev) => (prev.includes(slug) ? prev.filter((item) => item !== slug) : [...prev, slug]));
+  }
+
+  const consent = { adult, terms, privacy };
+  const visibleFields = FIELD_OPTIONS.filter((field) => selectedFields.includes(field.slug));
 
   async function handleSubmit(event: React.FormEvent) {
     event.preventDefault();
@@ -108,12 +131,34 @@ export function CountryOnboardingPage() {
     }
 
     const phoneE164 = normalizeE164(phone);
-    if (!/^\+[1-9]\d{6,14}$/.test(phoneE164)) {
+    if (!E164_PATTERN.test(phoneE164)) {
       setError("Enter a valid phone number (with country code, e.g. +919876543210).");
       return;
     }
 
+    const whatsappE164 = whatsapp.trim() ? normalizeE164(whatsapp) : phoneE164;
+    if (!E164_PATTERN.test(whatsappE164)) {
+      setError("Enter WhatsApp with its country code, or leave it blank to use your mobile number.");
+      return;
+    }
+
+    if (selectedFields.length === 0 || selectedSubs.length === 0) {
+      setError("Pick at least one field and one kind of work in it.");
+      return;
+    }
+
     const trimmedUrl = portfolioUrl.trim();
+    if (!trimmedUrl && !portfolioFile) {
+      setError("Add at least one work sample: a link, a file, or both.");
+      return;
+    }
+    if (portfolioFile) {
+      const problem = portfolioFileProblem(portfolioFile);
+      if (problem) {
+        setError(problem);
+        return;
+      }
+    }
     if (trimmedUrl) {
       const checkUrl = safeHttpsUrlSchema.safeParse(trimmedUrl);
       if (!checkUrl.success) {
@@ -134,20 +179,28 @@ export function CountryOnboardingPage() {
 
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Kolkata";
 
+    if (!consentGiven(consent)) {
+      setError(CONSENT_REQUIRED);
+      return;
+    }
+
     setBusy(true);
     setError(null);
     try {
       await completeDoerSignup({
+        consent,
         fullName: fullName.trim(),
         phoneE164,
-        whatsappE164: whatsapp.trim() ? normalizeE164(whatsapp) : phoneE164,
+        whatsappE164,
         dateOfBirth: dob,
-        country,
+        country: COUNTRY.code,
         timezone,
         fields: selectedFields,
+        subCategories: selectedSubs,
         experienceTier,
         yearsExperience: safeYears,
         portfolioUrl: trimmedUrl || null,
+        portfolioFile,
         referralCode,
       });
 
@@ -181,7 +234,7 @@ export function CountryOnboardingPage() {
         <p className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-primary">Profile setup</p>
         <h1 className="text-3xl font-extrabold tracking-[-0.045em] sm:text-4xl lg:text-5xl">Tell us what you deliver.</h1>
         <p className="mt-4 max-w-xl text-md leading-relaxed text-ink-2">
-          All Dolancer payouts are in INR to an Indian bank account or UPI ID. Your country and timezone keep every project deadline accurate.
+          Dolancer is open to experts in India. Payouts are in INR to an Indian bank account or UPI ID.
         </p>
       </div>
 
@@ -248,14 +301,9 @@ export function CountryOnboardingPage() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="country">Country (sets timezone)</Label>
-            <Select
-              id="country"
-              value={country}
-              onChange={setCountry}
-              options={COUNTRIES.map((entry) => ({ value: entry.code, label: entry.name }))}
-              className={SELECT_CLASS}
-            />
+            <Label htmlFor="country">Country</Label>
+            <Input id="country" value={COUNTRY.name} disabled readOnly />
+            <p className="text-xs text-ink-muted">Open to India only for now, because payouts need a PAN and an Indian account.</p>
           </div>
 
           <div className="space-y-2">
@@ -282,6 +330,37 @@ export function CountryOnboardingPage() {
             </div>
           </div>
 
+          {visibleFields.length > 0 ? (
+            <div className="space-y-3">
+              <Label>What you do in those fields (pick at least one)</Label>
+              {visibleFields.map((field) => (
+                <div key={field.slug} className="space-y-2">
+                  <p className="text-xs font-bold text-ink-muted">{field.label}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {field.subs.map((sub) => {
+                      const picked = selectedSubs.includes(sub.slug);
+                      return (
+                        <button
+                          key={sub.slug}
+                          type="button"
+                          aria-pressed={picked}
+                          onClick={() => toggleSub(sub.slug)}
+                          className={
+                            picked
+                              ? "min-h-[36px] rounded-full bg-primary px-3 py-1.5 text-xs font-bold text-white"
+                              : "min-h-[36px] rounded-full border border-line-card bg-surface px-3 py-1.5 text-xs font-bold text-ink-2 hover:bg-panel"
+                          }
+                        >
+                          {sub.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="tier">Experience tier</Label>
@@ -307,7 +386,7 @@ export function CountryOnboardingPage() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="portfolioUrl">Work sample or portfolio link (https://)</Label>
+            <Label htmlFor="portfolioUrl">Work sample link (https://)</Label>
             <Input
               id="portfolioUrl"
               type="url"
@@ -316,12 +395,34 @@ export function CountryOnboardingPage() {
               onChange={(event) => setPortfolioUrl(event.target.value)}
               placeholder="https://github.com/you or https://drive.google.com/..."
             />
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="portfolioFile">Or upload a file (PDF, image or Word, up to 25MB)</Label>
+            <Input
+              id="portfolioFile"
+              type="file"
+              accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+              onChange={(event) => setPortfolioFile(event.target.files?.[0] ?? null)}
+            />
             <p className="text-xs text-ink-muted">
-              Supervisors review your portfolio before sending offers. You can upload PDFs or add more links from Profile anytime.
+              Add at least one: a link, a file, or both. Supervisors see your samples, clients never do. You can add more from Profile.
             </p>
           </div>
 
-          <Button type="submit" size="lg" className="w-full min-h-[44px]" disabled={busy || !fullName.trim()}>
+          <div className="space-y-3 rounded-2xl border border-line-card bg-surface-2 p-4 text-sm text-ink-2">
+            <ConsentTick checked={adult} onChange={setAdult}>
+              I confirm that I am 18 years of age or older.
+            </ConsentTick>
+            <ConsentTick checked={terms} onChange={setTerms}>
+              I agree to the <Link to="/legal/terms" className="font-bold underline underline-offset-2">Terms and Conditions</Link>, including assignment of IP from creation and confidentiality.
+            </ConsentTick>
+            <ConsentTick checked={privacy} onChange={setPrivacy}>
+              I have read the <Link to="/legal/privacy" className="font-bold underline underline-offset-2">Privacy Policy</Link>.
+            </ConsentTick>
+          </div>
+
+          <Button type="submit" size="lg" className="w-full min-h-[44px]" disabled={busy || !fullName.trim() || !consentGiven(consent)}>
             {busy ? "Saving..." : "Continue to dashboard"}
           </Button>
         </form>
@@ -330,7 +431,7 @@ export function CountryOnboardingPage() {
         <StitchColorCard tone="lilac" className="p-4">
           <Globe2 className="mb-3 h-5 w-5 text-primary" />
           <p className="text-sm font-bold">Deadlines in your timezone</p>
-          <p className="mt-1 text-xs leading-relaxed text-ink-2">Your payouts are always in INR, and deadlines adjust to your local clock.</p>
+          <p className="mt-1 text-xs leading-relaxed text-ink-2">Payouts are in INR, and deadlines show on your local clock.</p>
         </StitchColorCard>
         <StitchColorCard tone="mint" className="p-4">
           <Check className="mb-3 h-5 w-5 text-success-ink" />

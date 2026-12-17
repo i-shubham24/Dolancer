@@ -21,7 +21,7 @@ export function useGateState() {
   const { role } = useAuth();
   return useQuery({
     queryKey: [...qk.gate(), role],
-    queryFn: () => fetchGateState(role),
+    queryFn: () => fetchGateState(),
     // A token refresh can change the role in the key. Keeping the last answer meanwhile
     // stops locked pages and the setup view from flashing back to loading.
     placeholderData: keepPreviousData,

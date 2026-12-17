@@ -27,17 +27,27 @@ export interface TicketMessage {
   authorId: string | null;
   body: string;
   createdAt: string;
+  /** SUP-001 `authorLabel`: "You" or "Support". */
+  authorLabel?: "You" | "Support" | string;
 }
 
-interface TicketDto {
+/**
+ * Ticket rows. Today (`support_tickets`, `tickets.service.ts`): `{ id, userId,
+ * projectId, projectTitle, issueType, subject, description, status: "Open" |
+ * "Under Investigation" | "Resolved", createdAt, updatedAt }`. SUP-001 adds
+ * `reference`, `category`, `statusLabel` and `messages[{ id, authorLabel, body, createdAt }]`.
+ */
+export interface TicketDto {
   id: string;
+  userId?: string;
   subject: string;
   category?: string;
   issueType?: string;
+  description?: string;
   projectId?: string | null;
   status: TicketStatus | string;
   createdAt: string;
-  messages?: TicketMessage[];
+  messages?: Array<{ id: string; authorLabel?: string; authorId?: string | null; body: string; createdAt: string }>;
 }
 
 function mapTicketStatus(raw: string | undefined): TicketStatus {
@@ -52,6 +62,7 @@ function mapTicketStatus(raw: string | undefined): TicketStatus {
       return "closed";
     case "NEW":
     case "IN_PROGRESS":
+    case "UNDER INVESTIGATION":
     case "AWAITING_INTERNAL":
     case "OPEN":
     default:
@@ -68,7 +79,9 @@ export async function fetchTickets(): Promise<Ticket[]> {
   }
 
   const res = await api.get<{ items?: TicketDto[] } | TicketDto[]>("/tickets");
-  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  const rows = (Array.isArray(res) ? res : (res?.items ?? [])).filter(
+    (row): row is TicketDto => Boolean(row && typeof row.id === "string"),
+  );
   return rows.map((row) => ({
     id: row.id,
     subject: row.subject,
@@ -110,7 +123,36 @@ export async function fetchTicketMessages(ticketId: string): Promise<TicketMessa
   }
 
   const row = await api.get<TicketDto>(`/tickets/${encodeURIComponent(ticketId)}`);
-  return row?.messages ?? [];
+  return ticketThread(row);
+}
+
+/**
+ * The thread for a ticket. SUP-001 returns `messages`; the current backend has none,
+ * so the opening description is shown as the first message, written by the requester.
+ */
+export function ticketThread(row: TicketDto | null | undefined): TicketMessage[] {
+  if (!row) return [];
+  if (Array.isArray(row.messages) && row.messages.length > 0) {
+    return row.messages.map((message) => ({
+      id: message.id,
+      authorId: message.authorLabel === "You" ? (row.userId ?? null) : (message.authorId ?? null),
+      authorLabel: message.authorLabel,
+      body: message.body,
+      createdAt: message.createdAt,
+    }));
+  }
+  if (row.description?.trim()) {
+    return [
+      {
+        id: `${row.id}-opening`,
+        authorId: row.userId ?? null,
+        authorLabel: "You",
+        body: row.description.trim(),
+        createdAt: row.createdAt,
+      },
+    ];
+  }
+  return [];
 }
 
 export async function openTicket(input: {
@@ -139,24 +181,46 @@ export async function openTicket(input: {
     });
   }
 
-  // Strictly send CreateTicketDto whitelisted fields (forbidNonWhitelisted is active on backend).
-  const categoryLabel =
-    TICKET_CATEGORIES.find((entry) => entry.id === input.category)?.label ?? input.category;
-  const payload: {
-    subject: string;
-    issueType: string;
-    description: string;
-    projectId?: string;
-  } = {
+  const res = await api.post<CreateTicketResponse>("/tickets", createTicketBody(input));
+  const ticketId = createdTicketId(res);
+  // The request succeeded, so the ticket exists. Never report a failure here, or the
+  // doer retries and opens a duplicate; with no id, the list is the safe landing.
+  return ticketId ?? "";
+}
+
+/**
+ * Body for `POST /tickets`, exactly the current `CreateTicketDto`: `{ subject,
+ * issueType, description, projectId?, projectTitle? }`. The backend rejects any
+ * other field. SUP-001 will change this to `{ category, subject, body, projectId }`.
+ */
+export function createTicketBody(input: {
+  subject: string;
+  category: string;
+  body: string;
+  projectId?: string;
+  projectTitle?: string;
+}): { subject: string; issueType: string; description: string; projectId?: string; projectTitle?: string } {
+  const categoryLabel = TICKET_CATEGORIES.find((entry) => entry.id === input.category)?.label ?? input.category;
+  const payload: { subject: string; issueType: string; description: string; projectId?: string; projectTitle?: string } = {
     subject: input.subject.trim(),
     issueType: categoryLabel,
     description: input.body.trim(),
   };
   if (input.projectId) payload.projectId = input.projectId;
+  if (input.projectTitle) payload.projectTitle = input.projectTitle;
+  return payload;
+}
 
-  const res = await api.post<{ id: string }>("/tickets", payload);
-  if (!res?.id) throw new Error("The ticket was not created.");
-  return res.id;
+/** Today: `{ success, message, ticket: { id, ... } }` (`tickets.service.ts` createTicket). SUP-001: `{ id, reference, status, message }`. */
+export interface CreateTicketResponse {
+  success?: boolean;
+  message?: string;
+  ticket?: { id?: string };
+  id?: string;
+}
+
+export function createdTicketId(res: CreateTicketResponse | null | undefined): string | null {
+  return res?.ticket?.id ?? res?.id ?? null;
 }
 
 export async function replyToTicket(ticketId: string, body: string): Promise<void> {
@@ -182,4 +246,31 @@ export async function replyToTicket(ticketId: string, body: string): Promise<voi
     }
     throw cause;
   }
+}
+
+/**
+ * SUP-002 `POST /public/contact` body: `{ brand, name, email, subject, message,
+ * projectId, website }`. `subject` is one of the Dolancer subject slugs (PRD §23.3),
+ * which are the same ids as TICKET_CATEGORIES; the free-text title goes at the top of
+ * the message. `website` is the honeypot and is always sent (empty for people).
+ */
+export function publicContactBody(input: {
+  name: string;
+  email: string;
+  category: string;
+  subject: string;
+  message: string;
+  website: string;
+}): { brand: "dolancer"; name: string; email: string; subject: string; message: string; projectId: null; website: string } {
+  const title = input.subject.trim();
+  const message = input.message.trim();
+  return {
+    brand: "dolancer",
+    name: input.name.trim(),
+    email: input.email.trim(),
+    subject: input.category,
+    message: title ? `${title}\n\n${message}` : message,
+    projectId: null,
+    website: input.website,
+  };
 }

@@ -5,11 +5,10 @@ import { ArrowRight, CheckCircle2, Clock, FileText, Link2Off } from "lucide-reac
 import { cn } from "@/lib/cn";
 import { countdownParts, deadlineUrgency, timeAgo } from "@/lib/datetime";
 import { taskTitle } from "@/lib/task-title";
-import { statusDisplay } from "@/lib/status";
+import { statusDisplay, workStage } from "@/lib/status";
 import { isHttpsUrl } from "@/lib/validations";
 import { preloadWorkbench } from "@/lib/preload";
 import { Button } from "@/components/ui/button";
-import { CountUp } from "@/components/common/CountUp";
 import type { DoerProject, StatusTone } from "@/types/domain";
 import { formatDayShort, formatTime } from "@/features/calendar/dates";
 import { Panel } from "@/components/app/ui";
@@ -83,14 +82,14 @@ function Countdown({ deliveryAt }: { deliveryAt: string | null }) {
 }
 
 /** A full ring that draws itself to the share done, with the number in the middle. */
-function ProgressRing({ value, label, tone }: { value: number; label: string; tone: string }) {
+function ProgressRing({ value, label, figure, tone }: { value: number; label: string; figure: string; tone: string }) {
   const reduceMotion = useReducedMotion();
   const clamped = Math.max(0, Math.min(100, value));
   return (
     <div
       className="relative h-[150px] w-[150px] shrink-0 @md:h-[120px] @md:w-[120px] @lg:h-[150px] @lg:w-[150px] @xl:h-[170px] @xl:w-[170px] @2xl:h-[190px] @2xl:w-[190px]"
       role="img"
-      aria-label={`${Math.round(clamped)}% ${label}`}
+      aria-label={`${figure}, ${label}`}
     >
       <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden="true">
         <circle cx="60" cy="60" r="51" fill="none" stroke="var(--color-panel)" strokeWidth="11" />
@@ -109,9 +108,9 @@ function ProgressRing({ value, label, tone }: { value: number; label: string; to
       </svg>
       <span className="absolute inset-0 flex flex-col items-center justify-center">
         <span className="text-[30px] font-extrabold leading-none tracking-[-0.04em] tabular-nums @md:text-[24px] @lg:text-[30px] @xl:text-[34px]">
-          <CountUp value={clamped} format={(n) => `${Math.round(n)}%`} delay={0.45} duration={1.2} />
+          {figure}
         </span>
-        <span className="mt-1 text-xs font-bold text-ink-muted">{label}</span>
+        <span className="mt-1 line-clamp-2 max-w-[80%] text-center text-xs font-bold text-ink-muted">{label}</span>
       </span>
     </div>
   );
@@ -245,12 +244,11 @@ export function UpNextCard({
 
   const due = project.deliveryAt ? new Date(project.deliveryAt) : null;
   const review = project.status === "in_review" || project.status === "delivered";
-  const progress = review ? 100 : Math.max(0, Math.min(100, project.progressPct));
+  const lifecycle = workStage(project);
+  const progress = Math.round((lifecycle.step / lifecycle.total) * 100);
   const status = statusDisplay(project.status, project.workingDocUrl);
   const needsLink = status.label === "Link needed";
   const docUrl = isHttpsUrl(project.workingDocUrl) ? project.workingDocUrl : null;
-  // At 100% the next move is sending it in, so the button says so and lands on the form.
-  const readyToSubmit = project.status === "in_progress" && progress >= 100 && !needsLink;
 
   return (
     <Panel className="@container [grid-area:next]" aria-labelledby="up-next">
@@ -270,7 +268,11 @@ export function UpNextCard({
       {/* The middle takes the spare height, so a tall row reads as room, not a gap. */}
       {/* Ring and countdown share a row from a mid-size card up; only phones stack them. */}
       <div className="flex flex-1 flex-col items-center justify-center gap-6 py-6 @md:flex-row @md:justify-start @md:gap-6 @xl:gap-8">
-        <ProgressRing value={progress} label={review ? "sent" : "done"} tone={review ? "var(--color-highlight)" : "var(--color-primary)"} />
+        <ProgressRing
+          value={progress}
+          figure={`${lifecycle.step + 1} of ${lifecycle.total + 1}`}
+          label={project.stageNote?.trim() || lifecycle.label}
+          tone={review ? "var(--color-highlight)" : "var(--color-primary)"} />
         <div className="flex min-w-0 flex-col items-center gap-3 @md:items-start">
           {review ? (
             <>
@@ -302,11 +304,11 @@ export function UpNextCard({
       <div className="flex flex-wrap gap-2.5">
         <Button asChild>
           <Link
-            to={readyToSubmit ? `/work/${project.id}#submit` : `/work/${project.id}`}
+            to={`/work/${project.id}`}
             onMouseEnter={preloadWorkbench}
             onFocus={preloadWorkbench}
           >
-            {readyToSubmit ? "Submit work" : project.status === "in_progress" ? "Continue task" : "Open task"}
+            {project.status === "in_progress" ? "Continue task" : "Open task"}
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </Button>

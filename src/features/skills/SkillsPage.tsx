@@ -331,8 +331,10 @@ export function SkillsPage() {
       if (!listed.selected) flip(listed);
       return;
     }
+    // Own skills are kept on this device only until SUB-001 accepts free text, so
+    // the message says exactly that: they are notes, not something offers match on.
     addCustom(name, category);
-    toast.success(`Added ${name.trim()} to ${category}.`);
+    toast.success(`Saved ${name.trim()} on this device only. Offers don't use it yet.`);
   };
 
   function openUp(area: string) {
@@ -346,7 +348,7 @@ export function SkillsPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Skills" sub="Pick what you are good at. Offers match the skills from our list; your own ones help your supervisor." />
+      <PageHeader title="Skills" sub="Pick what you are good at. Offers match the skills from our list." />
 
       {skills.isLoading ? (
         <div className="space-y-4">
@@ -404,7 +406,7 @@ export function SkillsPage() {
             {custom.length > 0 ? (
               <p className="flex items-center gap-2 text-[11.5px] font-semibold text-ink-muted">
                 <span className="h-2.5 w-2.5 rounded-full bg-success-dot" aria-hidden="true" />
-                Green ones are skills you added yourself
+                Green ones you added yourself. They are saved on this device only and offers don't use them yet.
               </p>
             ) : null}
           </Panel>

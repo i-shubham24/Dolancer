@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { CalendarClock, ChevronDown, Hourglass, Info, Lock, ShieldCheck, X } from "lucide-react";
+import { CalendarClock, ChevronDown, Download, Hourglass, Info, Lock, ShieldCheck, X } from "lucide-react";
+import { toast } from "sonner";
+import { toUserError } from "@/lib/user-error";
 import { Button } from "@/components/ui/button";
 import { CategoryTile } from "@/components/app/ui";
 import { LineTexture } from "@/components/app/LineTexture";
@@ -11,7 +13,15 @@ import { relativeDeadline } from "@/lib/datetime";
 import { taskTitle } from "@/lib/task-title";
 import { formatDayShort, formatTime } from "@/features/calendar/dates";
 import type { PoolOffer } from "@/types/domain";
-import { type DeclineReasonCode } from "./api";
+import { fetchOfferAttachmentUrl, type DeclineReasonCode } from "./api";
+
+async function openAttachment(offerId: string, fileId: string): Promise<void> {
+  try {
+    window.open(await fetchOfferAttachmentUrl(offerId, fileId), "_blank", "noopener,noreferrer");
+  } catch (cause) {
+    toast.error(toUserError(cause, "That file can't be opened right now."));
+  }
+}
 import { useClaimProject, useDeclineOffer } from "./queries";
 
 const DECLINE_REASONS: Array<{ code: DeclineReasonCode; label: string }> = [
@@ -154,18 +164,6 @@ export function ClaimDrawer({
                     <p className="text-xs font-bold text-white/80">You earn</p>
                     <p className="mt-1 text-[38px] font-extrabold leading-none tracking-[-0.04em] tabular-nums">{formatPaise(shown.payoutPaise)}</p>
                     <p className="mt-1.5 text-xs font-semibold text-white/85">Fixed payout, Section 194J TDS (10% over ₹50,000 in a financial year) credited to PAN</p>
-                    {shown.attachments && shown.attachments.length > 0 ? (
-                      <div className="mt-4 space-y-1.5">
-                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
-                        <ul className="space-y-1">
-                          {shown.attachments.map((att) => (
-                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
-                              {att.fileName}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
                   </motion.div>
 
                   <motion.div
@@ -182,18 +180,6 @@ export function ClaimDrawer({
                       <p className="text-[15px] font-extrabold">{due ? `${formatDayShort(due)}, ${formatTime(due)}` : "Not set"}</p>
                     </div>
                     <span className="ml-auto rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-ink-2">{relativeDeadline(shown.deliveryAt)}</span>
-                    {shown.attachments && shown.attachments.length > 0 ? (
-                      <div className="mt-4 space-y-1.5">
-                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
-                        <ul className="space-y-1">
-                          {shown.attachments.map((att) => (
-                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
-                              {att.fileName}
-                            </li>
-                          ))}
-                        </ul>
-                      </div>
-                    ) : null}
                   </motion.div>
 
                   {shown.offerExpiresAt ? (
@@ -246,11 +232,18 @@ export function ClaimDrawer({
                     )}
                     {shown.attachments && shown.attachments.length > 0 ? (
                       <div className="mt-4 space-y-1.5">
-                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Attachments</p>
+                        <p className="text-xs font-bold uppercase tracking-[0.06em] text-ink-muted">Files (client details removed)</p>
                         <ul className="space-y-1">
                           {shown.attachments.map((att) => (
-                            <li key={att.id} className="rounded-lg bg-panel/60 px-3 py-1.5 text-xs font-semibold text-ink-2">
-                              {att.fileName}
+                            <li key={att.id}>
+                              <button
+                                type="button"
+                                onClick={() => void openAttachment(shown.offerId ?? shown.id, att.id)}
+                                className="flex min-h-[36px] w-full items-center gap-2 rounded-lg bg-panel/60 px-3 py-1.5 text-left text-xs font-semibold text-primary hover:bg-panel"
+                              >
+                                <Download className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span className="truncate">{att.fileName}</span>
+                              </button>
                             </li>
                           ))}
                         </ul>

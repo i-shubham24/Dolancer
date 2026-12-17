@@ -121,12 +121,16 @@ const SHOWN = 5;
 export function PayoutHistory({
   rows,
   titles,
+  workIds,
   loading,
   error,
   onRetry,
 }: {
   rows: LedgerRow[];
+  /** Task titles keyed by project id. */
   titles: Map<string, string>;
+  /** This doer's part id (the `/work/:id` key) for each project id. */
+  workIds: Map<string, string>;
   loading: boolean;
   error?: boolean;
   onRetry?: () => void;
@@ -211,7 +215,7 @@ export function PayoutHistory({
                   transition={{ duration: 0.35, delay: reduceMotion ? 0 : 0.3 + Math.min(index, 6) * 0.06 }}
                 >
                   <Link
-                    to={`/work/${row.projectId}`}
+                    to={workIds.has(row.projectId) ? `/work/${workIds.get(row.projectId)}` : "/work"}
                     className="flex items-center gap-3 rounded-2xl bg-panel/60 p-2.5 pr-3.5 transition-colors hover:bg-panel focus-visible:outline-2 focus-visible:outline-primary"
                   >
                     <span className="flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl bg-white text-center leading-none ring-1 ring-ink/[0.05]">

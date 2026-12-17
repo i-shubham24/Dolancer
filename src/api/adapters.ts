@@ -96,6 +96,13 @@ const CATEGORY_MAP: Record<string, CategorySlug> = {
   "Research & Business": "research",
   other: "other",
   OTHER: "other",
+  // SUB-001 config slugs (backend-tickets.md DM-001 mapping).
+  "writing-content": "writing",
+  "creative-media": "creative",
+  "it-software": "it",
+  "ai-automation": "ai",
+  "research-business": "research",
+  "something-else": "other",
   "Something Else": "other",
 };
 

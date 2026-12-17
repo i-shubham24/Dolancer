@@ -11,7 +11,7 @@ import type {
 } from "@/types/database";
 import type { DoerGateState, DoerProject, EarningsSummary, PoolOffer, PortfolioItem } from "@/types/domain";
 import { DEMO_USER_ID } from "./demo-auth";
-import { SKILL_AREAS, skillId } from "@/features/skills/catalog";
+import { SKILL_AREAS, areaSlug, skillId } from "@/features/skills/catalog";
 
 /**
  * Demo mode: the whole app on in-memory sample data, with no backend.
@@ -346,7 +346,13 @@ const SEEDED_PICKS = new Set(["Blog writing", "Content writing", "SEO writing", 
 
 function seedSkills(): SkillOption[] {
   return SKILL_AREAS.flatMap((area) =>
-    area.skills.map((name) => ({ id: skillId(name), name, category: area.name, selected: SEEDED_PICKS.has(name) })),
+    area.skills.map((name) => ({
+      id: skillId(name),
+      name,
+      category: area.name,
+      categorySlug: areaSlug(area.name),
+      selected: SEEDED_PICKS.has(name),
+    })),
   );
 }
 

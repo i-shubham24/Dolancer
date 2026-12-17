@@ -6,7 +6,6 @@ import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { AlertTriangle, ArrowRight, LifeBuoy, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
-import { Turnstile, turnstileConfigured } from "@/components/Turnstile";
 import { StatusBadge } from "@/components/brutal/StatusBadge";
 import { Skeleton, LoadingAnnounce } from "@/components/brutal/Skeleton";
 import { CARD, cardMotion } from "@/components/app/card-styles";
@@ -30,7 +29,6 @@ export function TicketsPage() {
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0].id);
   const [projectId, setProjectId] = useState<string>("");
   const [body, setBody] = useState("");
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
   // Honeypot. Humans never see it; bots fill it, and a filled field gets a
   // fake success with no network call, so spam burns time for nothing.
   const [website, setWebsite] = useState("");
@@ -62,14 +60,14 @@ export function TicketsPage() {
       toast.success("Sent. Support will pick it up.");
       void queryClient.invalidateQueries({ queryKey: qk.tickets.all() });
       reset();
-      navigate(`/tickets/${ticketId}`);
+      if (ticketId) navigate(`/tickets/${ticketId}`);
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not open the ticket. Try again.")),
   });
 
   const items = tickets.data ?? [];
   const valid = supportTicketSchema.safeParse({ subject, body });
-  const ready = valid.success && (!turnstileConfigured() || captchaToken !== null);
+  const ready = valid.success;
 
   function handleSend() {
     if (!ready || create.isPending) return;
@@ -87,7 +85,8 @@ export function TicketsPage() {
       subject: valid.data.subject,
       category,
       body: valid.data.body,
-      projectId: selectedProject?.id,
+      // The ticket links to the project itself, not this doer's part of it.
+      projectId: selectedProject?.projectId,
       projectTitle: selectedProject ? taskTitle(selectedProject) : undefined,
     });
   }
@@ -201,7 +200,6 @@ export function TicketsPage() {
                   {create.isPending ? "Sending..." : "Send ticket"}
                 </Button>
               </div>
-              <Turnstile onVerify={setCaptchaToken} />
             </motion.section>
           ) : null}
         </AnimatePresence>

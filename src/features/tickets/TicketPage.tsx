@@ -147,7 +147,7 @@ export function TicketPage() {
             </div>
           ) : (
             items.map((message) => {
-              const mine = message.authorId === user?.id;
+              const mine = message.authorLabel === "You" || (message.authorId !== null && message.authorId === user?.id);
               const day = formatDayRelative(new Date(message.createdAt));
               const showDay = day !== lastDay;
               lastDay = day;

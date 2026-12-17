@@ -3,6 +3,8 @@ import { useAuth } from "@/providers/AuthProvider";
 import { SkeletonCard, SkeletonTile } from "@/components/brutal/Skeleton";
 import { MfaGate } from "@/features/auth/MfaGate";
 import { signOut } from "@/features/auth/api";
+import { getSignupContext } from "@/lib/api-client";
+import { isDemo } from "@/lib/demo-mode";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, Ban } from "lucide-react";
 
@@ -70,4 +72,22 @@ export function ProtectedRoute({ children }: { children: React.ReactNode }) {
       {children}
     </MfaGate>
   );
+}
+
+/**
+ * Onboarding guard (PRD §10.2, FR-DO-001). A brand-new doer holds only the short-lived
+ * signup token from `verify-code` and has no session yet, so `ProtectedRoute` would
+ * bounce them to sign-in. This lets through either a session (checked the usual way)
+ * or a live signup token.
+ */
+export function SignupRoute({ children }: { children: React.ReactNode }) {
+  const { session, loading } = useAuth();
+  const location = useLocation();
+
+  if (!isDemo() && !session && getSignupContext()) return <>{children}</>;
+  if (loading || session) return <ProtectedRoute>{children}</ProtectedRoute>;
+
+  // No session and no signup token (or it expired): start again from the email step.
+  const next = new URLSearchParams(location.search).get("next");
+  return <Navigate to={next ? `/sign-up?next=${encodeURIComponent(next)}` : "/sign-up"} replace />;
 }

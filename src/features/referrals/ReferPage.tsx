@@ -36,22 +36,23 @@ function initials(name: string): string {
   return ((words[0]?.[0] ?? "") + (words.length > 1 ? (words[words.length - 1]?.[0] ?? "") : "")).toUpperCase();
 }
 
+/**
+ * DO-012 `GET /doer/referrals`: `{ code, link, bonusInrMinor, invitees: [{ id,
+ * displayName, joinedAt, status: joined | verified | first_project_approved |
+ * bonus_paid | rejected, bonusInrMinor, rejectedReason }] }`.
+ */
 interface ReferralsDto {
   code?: string;
-  inviteCode?: string;
   bonusInrMinor?: number;
-  invited?: Array<{
-    id: string;
-    name?: string | null;
-    createdAt: string;
-    stage?: ReferralInvitee["stage"];
-  }>;
+  invitees?: Array<{ id?: string; displayName?: string | null; joinedAt?: string; status?: string }>;
 }
 
-/**
- * Fetch referral invite code, configured fixed bonus amount (PRD §10.9), and invited friends
- * from `GET /api/v1/doer/referrals`.
- */
+function inviteeStage(status: string | undefined): ReferralInvitee["stage"] {
+  if (status === "bonus_paid" || status === "first_project_approved") return "earned";
+  if (status === "verified") return "verified";
+  return "joined";
+}
+
 async function fetchReferrals(): Promise<ReferralState> {
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
@@ -60,14 +61,14 @@ async function fetchReferrals(): Promise<ReferralState> {
 
   const res = await api.get<ReferralsDto>("/doer/referrals");
   return {
-    code: res?.code ?? res?.inviteCode ?? "",
+    code: res?.code ?? "",
     bonusInrMinor: typeof res?.bonusInrMinor === "number" ? res.bonusInrMinor : null,
-    invited: (res?.invited ?? []).map((row) => ({
-      id: row.id,
-      name: row.name ?? null,
-      createdAt: row.createdAt,
-      stage: row.stage ?? "joined",
-    })),
+    // Rejected invitees (duplicate or self-referral) are left out; one bad row is skipped.
+    invited: (res?.invitees ?? []).flatMap((row) =>
+      row && typeof row.id === "string" && row.status !== "rejected"
+        ? [{ id: row.id, name: row.displayName ?? null, createdAt: row.joinedAt ?? "", stage: inviteeStage(row.status) }]
+        : [],
+    ),
   };
 }
 

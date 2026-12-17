@@ -196,9 +196,15 @@ function WorkDashboard({ reopened }: { reopened: { title: string; href: string }
   const fy = fyStartYear(now);
   const yearRows = (ledger.data ?? []).filter((row) => inFinancialYear(row.createdAt, fy));
   const yearPaise = yearRows.reduce((sum, row) => sum + row.amountPaise, 0);
+  // Ledger rows carry the project id; links need this doer's part id.
   const titles = useMemo(() => {
     const map = new Map<string, string>();
-    for (const project of [...(closed.data ?? []), ...active]) map.set(project.id, taskTitle(project));
+    for (const project of [...(closed.data ?? []), ...active]) map.set(project.projectId, taskTitle(project));
+    return map;
+  }, [closed.data, active]);
+  const workIds = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const project of [...(closed.data ?? []), ...active]) map.set(project.projectId, project.id);
     return map;
   }, [closed.data, active]);
 
@@ -298,6 +304,7 @@ function WorkDashboard({ reopened }: { reopened: { title: string; href: string }
             <PayoutHistory
               rows={ledger.data ?? []}
               titles={titles}
+              workIds={workIds}
               loading={ledger.isLoading}
               error={ledger.isError}
               onRetry={() => void ledger.refetch()}

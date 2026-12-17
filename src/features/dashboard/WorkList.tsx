@@ -4,7 +4,7 @@ import { Plus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { formatPaise } from "@/lib/paise";
 import { relativeDeadline } from "@/lib/datetime";
-import { statusDisplay } from "@/lib/status";
+import { statusDisplay, workStage } from "@/lib/status";
 import { taskTitle } from "@/lib/task-title";
 import { preloadWorkbench } from "@/lib/preload";
 import { StatusBadge } from "@/components/brutal/StatusBadge";
@@ -23,7 +23,8 @@ const FILTERS: { id: Filter; label: string; match: (p: DoerProject) => boolean }
 
 function progressNote(project: DoerProject): string {
   if (project.status === "in_review" || project.status === "delivered") return "Sent for review";
-  return `${project.progressPct}% done, ${relativeDeadline(project.deliveryAt).toLowerCase()}`;
+  const note = project.stageNote?.trim() || workStage(project).label;
+  return `${note}, ${relativeDeadline(project.deliveryAt).toLowerCase()}`;
 }
 
 export function WorkList({
@@ -88,7 +89,8 @@ export function WorkList({
             <AnimatePresence initial={false} mode="popLayout">
               {visible.map((project) => {
                 const status = statusDisplay(project.status, project.workingDocUrl);
-                const progress = Math.max(0, Math.min(100, project.progressPct));
+                const stage = workStage(project);
+                const progress = Math.round((stage.step / stage.total) * 100);
                 const review = project.status === "in_review" || project.status === "delivered";
                 return (
                   <motion.li

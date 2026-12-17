@@ -3,7 +3,8 @@ import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send, Check } from "lucide-react";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
+import { CONTACT } from "./content";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { Button } from "@/components/ui/button";
@@ -11,7 +12,7 @@ import { Input, Textarea, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/providers/AuthProvider";
 import { toUserError } from "@/lib/user-error";
-import { openTicket, TICKET_CATEGORIES } from "@/features/tickets/api";
+import { openTicket, publicContactBody, TICKET_CATEGORIES } from "@/features/tickets/api";
 import { cleanName, cleanText } from "@/lib/input-safety";
 import { useProjects } from "@/features/work/queries";
 import { taskTitle } from "@/lib/task-title";
@@ -30,7 +31,7 @@ function SignedInProjectPicker({
   const options = [
     { value: "", label: "No specific project" },
     ...projects.map((p) => ({
-      value: p.id,
+      value: p.projectId,
       label: `${taskTitle(p)} (${p.id.slice(0, 8)})`,
     })),
   ];
@@ -41,7 +42,7 @@ function SignedInProjectPicker({
         id="contact-project"
         value={value}
         onChange={(nextId) => {
-          const match = projects.find((p) => p.id === nextId);
+          const match = projects.find((p) => p.projectId === nextId);
           onChange(nextId, match ? taskTitle(match) : undefined);
         }}
         options={options}
@@ -81,7 +82,7 @@ export function ContactForm() {
       }),
     onSuccess: (ticketId) => {
       toast.success("Ticket opened. You can follow it in support.");
-      navigate(`/tickets/${ticketId}`);
+      navigate(ticketId ? `/tickets/${ticketId}` : "/tickets");
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not open the ticket. Try again.")),
   });
@@ -93,17 +94,17 @@ export function ContactForm() {
         await demoRespond(() => null);
         return;
       }
-      await api.post(
-        "/public/contact",
-        {
-          name: name.trim(),
-          email: email.trim(),
-          category,
-          subject: subject.trim(),
-          message: message.trim(),
-        },
-        { skipAuth: true, skipRefresh: true },
-      );
+      try {
+        await api.post("/public/contact", publicContactBody({ name, email, category, subject, message, website }), {
+          skipAuth: true,
+          skipRefresh: true,
+        });
+      } catch (cause) {
+        if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) {
+          throw new Error(`The contact form is not available yet. Please email ${CONTACT.email}.`);
+        }
+        throw cause;
+      }
     },
     onSuccess: () => {
       setSentPublic(true);

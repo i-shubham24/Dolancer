@@ -34,35 +34,8 @@ export function inFinancialYear(iso: string, startYear: number): boolean {
   return fyStartYear(new Date(time)) === startYear;
 }
 
-/** Section 194J TDS threshold from FY 2025-26: ₹50,000 (5,000,000 paise) at 10%. */
-export const TDS_194J_THRESHOLD_PAISE = 5_000_000;
-export const TDS_194J_RATE = 0.1;
-
-/**
- * Computes Section 194J TDS (10%) on cumulative FY gross payments exceeding ₹50,000.
- * When a payment pushes the cumulative FY total above ₹50,000, cumulative 10% TDS
- * is computed on the FY gross minus any TDS already withheld earlier in the same FY.
+/*
+ * Section 194J TDS (10% on cumulative financial-year payments over ₹50,000) is worked
+ * out by the backend (PO-001) and returned per payout as gross, TDS and net (DO-010).
+ * The app shows those figures as given and never computes tax itself.
  */
-export function computeSection194JTds(input: {
-  previousFyGrossPaise: number;
-  currentGrossPaise: number;
-  previousFyTdsPaise?: number;
-}): { grossPaise: number; tdsPaise: number; netPaise: number } {
-  const grossPaise = Math.max(0, Math.round(input.currentGrossPaise));
-  const previousGross = Math.max(0, Math.round(input.previousFyGrossPaise));
-  const alreadyWithheld = Math.max(0, Math.round(input.previousFyTdsPaise ?? 0));
-  const cumulativeGross = previousGross + grossPaise;
-
-  if (cumulativeGross <= TDS_194J_THRESHOLD_PAISE) {
-    return { grossPaise, tdsPaise: 0, netPaise: grossPaise };
-  }
-
-  const targetCumulativeTds = Math.round(cumulativeGross * TDS_194J_RATE);
-  const rawTds = Math.max(0, targetCumulativeTds - alreadyWithheld);
-  const tdsPaise = Math.min(grossPaise, rawTds);
-  return {
-    grossPaise,
-    tdsPaise,
-    netPaise: grossPaise - tdsPaise,
-  };
-}

@@ -14,39 +14,69 @@ export interface LedgerRow {
   status?: string;
 }
 
+/**
+ * One payout row in `GET /doer/earnings`, as DO-010 plans it: `{ id, projectId,
+ * projectLabel, grossInrMinor, tdsInrMinor, netInrMinor, status, method: { kind,
+ * label }, utr, approvedAt, settledAt, kind: "project" | "referral_bonus" }`.
+ */
 export interface EarningsPayoutDto {
   id: string;
-  projectId: string;
+  projectId?: string | null;
+  projectLabel?: string | null;
   grossInrMinor?: number | string | null;
-  amountPaise?: number | string | null;
   tdsInrMinor?: number | string | null;
   netInrMinor?: number | string | null;
-  status?: "queued" | "processing" | "sending" | "paid" | "failed" | "rerouted" | "withheld";
-  methodKind?: "upi" | "bank";
-  methodType?: "upi" | "bank";
-  methodName?: string;
-  methodDisplay?: string;
+  status?: "queued" | "sending" | "paid" | "failed" | "rerouted" | "withheld" | string;
+  method?: { kind?: "upi" | "bank"; label?: string } | null;
   utr?: string | null;
-  approvedAt?: string;
+  approvedAt?: string | null;
   settledAt?: string | null;
-  createdAt?: string;
+  kind?: "project" | "referral_bonus" | string;
 }
 
+/** DO-010 `GET /doer/earnings`: `{ balances, fy: { label, grossInrMinor, tdsInrMinor, netInrMinor, tdsThresholdCrossed }, payouts, nextCursor }`. */
 export interface EarningsApiDto {
   balances?: EarningsBalances;
-  fy?: string;
-  grossInrMinor?: number | string;
-  tdsInrMinor?: number | string;
-  netInrMinor?: number | string;
+  fy?: {
+    label?: string;
+    grossInrMinor?: number | string;
+    tdsInrMinor?: number | string;
+    netInrMinor?: number | string;
+    tdsThresholdCrossed?: boolean;
+  } | null;
   payouts?: EarningsPayoutDto[];
+  nextCursor?: string | null;
 }
 
+/** DO-010 `GET /doer/earnings/tds-certificates`: `[{ fy, quarter, available, url }]`. */
 export interface TdsCertificate {
   id: string;
   fy: string;
   quarter?: string;
-  downloadUrl?: string;
-  issuedAt?: string;
+  available: boolean;
+  url?: string | null;
+}
+
+export function mapTdsCertificates(rows: Array<{ fy?: string; quarter?: string; available?: boolean; url?: string | null }> | null | undefined): TdsCertificate[] {
+  return (Array.isArray(rows) ? rows : []).flatMap((row) =>
+    row && typeof row.fy === "string"
+      ? [{ id: `${row.fy}-${row.quarter ?? ""}`, fy: row.fy, quarter: row.quarter, available: row.available === true && Boolean(row.url), url: row.url ?? null }]
+      : [],
+  );
+}
+
+/**
+ * Totals for the FY block come from the server's `fy` object, so gross, TDS and net
+ * describe the same period (never lifetime net beside FY gross).
+ */
+export function mapEarningsSummary(data: EarningsApiDto | null | undefined): EarningsSummary {
+  return {
+    grossPaise: toPaise(data?.fy?.grossInrMinor ?? 0),
+    taxWithheldPaise: toPaise(data?.fy?.tdsInrMinor ?? 0),
+    netPaise: toPaise(data?.fy?.netInrMinor ?? 0),
+    balances: data?.balances,
+    fy: data?.fy?.label,
+  };
 }
 
 export async function fetchEarningsPayload(): Promise<EarningsApiDto> {
@@ -57,40 +87,13 @@ export async function fetchEarningsPayload(): Promise<EarningsApiDto> {
  * Earnings summary from `GET /api/v1/doer/earnings` (available/pending/lifetime balances,
  * gross, Section 194J TDS withheld, and net payouts).
  */
+/** Earnings summary from `GET /api/v1/doer/earnings` (DO-010). */
 export async function fetchEarningsSummary(): Promise<EarningsSummary> {
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => demo.earnings);
   }
-
-  const data = await fetchEarningsPayload();
-  const payouts = data?.payouts ?? [];
-  const grossFromPayouts = payouts.reduce(
-    (sum, row) => sum + toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
-    0,
-  );
-  const tdsFromPayouts = payouts.reduce((sum, row) => sum + toPaise(row.tdsInrMinor ?? 0), 0);
-  const netFromPayouts = payouts.reduce(
-    (sum, row) => sum + toPaise(row.netInrMinor ?? row.grossInrMinor ?? row.amountPaise ?? 0),
-    0,
-  );
-
-  const grossPaise = data?.grossInrMinor !== undefined ? toPaise(data.grossInrMinor) : grossFromPayouts;
-  const taxWithheldPaise = data?.tdsInrMinor !== undefined ? toPaise(data.tdsInrMinor) : tdsFromPayouts;
-  const netPaise =
-    data?.netInrMinor !== undefined
-      ? toPaise(data.netInrMinor)
-      : data?.balances?.lifetimePaidInrMinor !== undefined
-        ? toPaise(data.balances.lifetimePaidInrMinor)
-        : netFromPayouts;
-
-  return {
-    grossPaise,
-    taxWithheldPaise,
-    netPaise,
-    balances: data?.balances,
-    fy: data?.fy,
-  };
+  return mapEarningsSummary(await fetchEarningsPayload());
 }
 
 export async function fetchLedger(): Promise<LedgerRow[]> {
@@ -101,27 +104,31 @@ export async function fetchLedger(): Promise<LedgerRow[]> {
 
   const data = await fetchEarningsPayload();
   return (data?.payouts ?? [])
+    .filter((row) => Boolean(row && typeof row.id === "string"))
     .filter((row) => {
       const st = (row.status ?? "").trim().toLowerCase();
       return st !== "withheld" && st !== "failed";
     })
     .map((row) => ({
       id: row.id,
-      projectId: row.projectId,
-      amountPaise: toPaise(row.grossInrMinor ?? row.amountPaise ?? 0),
+      projectId: row.projectId ?? "",
+      amountPaise: toPaise(row.grossInrMinor ?? 0),
       tdsPaise: toPaise(row.tdsInrMinor ?? 0),
-      netPaise: toPaise(row.netInrMinor ?? row.grossInrMinor ?? row.amountPaise ?? 0),
-      createdAt: row.createdAt ?? row.approvedAt ?? new Date().toISOString(),
+      netPaise: toPaise(row.netInrMinor ?? row.grossInrMinor ?? 0),
+      createdAt: row.settledAt ?? row.approvedAt ?? "",
       status: row.status,
     }))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
-export async function fetchEarningsStatementCsv(fy: string): Promise<Blob> {
+/** DO-010 `GET /doer/earnings/statements/:fy` returns a signed URL to the PDF, not the file itself. */
+export async function fetchEarningsStatementUrl(fy: string): Promise<string> {
   if (isDemo()) {
     throw new Error("Server statements are unavailable in demo mode.");
   }
-  return api.blob(`/doer/earnings/statements/${encodeURIComponent(fy)}`);
+  const res = await api.get<{ url?: string }>(`/doer/earnings/statements/${encodeURIComponent(fy)}`);
+  if (!res?.url) throw new Error("The statement is not ready yet.");
+  return res.url;
 }
 
 export async function fetchTdsCertificates(): Promise<TdsCertificate[]> {
@@ -129,6 +136,9 @@ export async function fetchTdsCertificates(): Promise<TdsCertificate[]> {
     const { demoRespond } = await loadDemoData();
     return demoRespond(() => []);
   }
-  const res = await api.get<{ items?: TdsCertificate[] } | TdsCertificate[]>("/doer/earnings/tds-certificates");
-  return Array.isArray(res) ? res : (res?.items ?? []);
+  return mapTdsCertificates(
+    await api.get<Array<{ fy?: string; quarter?: string; available?: boolean; url?: string | null }>>(
+      "/doer/earnings/tds-certificates",
+    ),
+  );
 }

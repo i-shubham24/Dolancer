@@ -1,22 +1,30 @@
 import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
+import { areaSlug } from "./catalog";
 
 export interface SkillOption {
+  /** Sub-category slug (SUB-001), e.g. `blog-writing`. */
   id: string;
   name: string;
+  /** Area display name, e.g. "Writing & Content". */
   category: string;
+  /** Area slug (SUB-001), e.g. `writing-content`. */
+  categorySlug: string;
   selected: boolean;
 }
 
-interface ConfigCategoryDto {
-  id: string;
-  slug?: string;
-  name: string;
-  category?: string;
-  subCategories?: Array<{ id?: string; slug?: string; name: string } | string>;
+/** `GET /api/v1/config/categories` (SUB-001): `{ version, categories: [{ slug, name, subCategories: [{ slug, name }] }] }`. */
+export interface ConfigCategoriesDto {
+  version?: number;
+  categories?: Array<{
+    slug?: string;
+    name?: string;
+    subCategories?: Array<{ slug?: string; name?: string }>;
+  }>;
 }
 
+/** The DO-001 profile fields this file reads and writes: slugs only. */
 interface DoerProfileSkillsDto {
   fields?: string[];
   subCategories?: string[];
@@ -31,68 +39,58 @@ async function pickDemoSkill(skillId: string, selected: boolean): Promise<void> 
 }
 
 /**
- * Fetch available categories/disciplines (`GET /api/v1/config/categories`) combined with
- * the doer's active selections on `/api/v1/doer/profile`.
+ * Builds the skill list from SUB-001 categories and the DO-001 profile. A
+ * sub-category is selected only when its own slug is in `subCategories`; picking a
+ * field never selects every sub-category in it. Malformed rows are skipped, not fatal.
  */
-export async function fetchSkills(): Promise<SkillOption[]> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => [...demo.skills].sort((a, b) => a.name.localeCompare(b.name)));
-  }
-
-  const [catalogueRes, profile] = await Promise.all([
-    api.get<{ items?: ConfigCategoryDto[]; categories?: ConfigCategoryDto[] } | ConfigCategoryDto[]>("/config/categories"),
-    api.get<DoerProfileSkillsDto>("/doer/profile"),
-  ]);
-
-  const rawCategories = Array.isArray(catalogueRes)
-    ? catalogueRes
-    : (catalogueRes?.items ?? catalogueRes?.categories ?? []);
-
-  const selectedFields = new Set(profile?.fields ?? []);
+export function mapSkillOptions(config: ConfigCategoriesDto | null | undefined, profile: DoerProfileSkillsDto | null | undefined): SkillOption[] {
   const selectedSubs = new Set(profile?.subCategories ?? []);
-
   const options: SkillOption[] = [];
-  for (const cat of rawCategories) {
-    const catKey = cat.slug ?? cat.id;
-    const subs = cat.subCategories ?? [];
-    if (subs.length > 0) {
-      for (const sub of subs) {
-        const subName = typeof sub === "string" ? sub : sub.name;
-        const subSlug = typeof sub === "string" ? sub : (sub.slug ?? sub.id ?? sub.name);
-        const subId = typeof sub === "string" ? `${catKey}:${sub}` : (sub.id ?? `${catKey}:${subSlug}`);
-        options.push({
-          id: subId,
-          name: subName,
-          category: cat.category ?? cat.name,
-          selected:
-            selectedSubs.has(subId) ||
-            selectedSubs.has(subSlug) ||
-            selectedSubs.has(subName) ||
-            selectedFields.has(catKey) ||
-            selectedFields.has(cat.name),
-        });
-      }
-    } else {
+  for (const cat of config?.categories ?? []) {
+    if (!cat?.slug || !cat.name) continue;
+    for (const sub of cat.subCategories ?? []) {
+      if (!sub?.slug || !sub.name) continue;
       options.push({
-        id: catKey,
-        name: cat.name,
-        category: cat.category ?? cat.name,
-        selected: selectedFields.has(catKey) || selectedFields.has(cat.id) || selectedFields.has(cat.name),
+        id: sub.slug,
+        name: sub.name,
+        category: cat.name,
+        categorySlug: cat.slug,
+        selected: selectedSubs.has(sub.slug),
       });
     }
   }
-
   return options.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** DO-001 PATCH body: `fields` and `subCategories` as slugs, fields derived from the picked sub-categories. */
+export function skillsPatchBody(selected: SkillOption[]): { fields: string[]; subCategories: string[] } {
+  return {
+    fields: [...new Set(selected.map((skill) => skill.categorySlug))],
+    subCategories: [...new Set(selected.map((skill) => skill.id))],
+  };
+}
+
+export async function fetchSkills(): Promise<SkillOption[]> {
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() =>
+      demo.skills
+        .map((skill) => ({ ...skill, categorySlug: areaSlug(skill.category) }))
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    );
+  }
+
+  const [config, profile] = await Promise.all([
+    api.get<ConfigCategoriesDto>("/config/categories"),
+    api.get<DoerProfileSkillsDto>("/doer/profile"),
+  ]);
+  return mapSkillOptions(config, profile);
 }
 
 async function persistSkillSelection(skillId: string, add: boolean): Promise<void> {
   const all = await fetchSkills();
   const nextSelected = all.filter((skill) => (skill.id === skillId ? add : skill.selected));
-  const fields = [...new Set(nextSelected.map((skill) => skill.category))];
-  const subCategories = [...new Set(nextSelected.map((skill) => skill.name))];
-
-  await api.patch("/doer/profile", { fields, subCategories });
+  await api.patch("/doer/profile", skillsPatchBody(nextSelected));
 }
 
 export async function addSkill(skillId: string): Promise<void> {

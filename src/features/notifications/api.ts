@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/lib/api-client";
+import { ApiError, api } from "@/lib/api-client";
 import { internalPath } from "@/lib/safe-next";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
@@ -41,6 +41,8 @@ export interface Notification {
 export interface NotificationPreferences {
   emailEnabled: boolean;
   pushEnabled: boolean;
+  /** False while the backend has no doer preferences endpoint (NT-006). */
+  available: boolean;
 }
 
 interface NotificationDto {
@@ -119,7 +121,23 @@ export async function markRead(id: string): Promise<void> {
   await api.patch(`/notifications/${encodeURIComponent(id)}/read`, {});
 }
 
-let demoPrefs: NotificationPreferences = { emailEnabled: true, pushEnabled: false };
+let demoPrefs: NotificationPreferences = { emailEnabled: true, pushEnabled: false, available: true };
+
+/**
+ * NT-006 shape: `GET` returns `{ inApp: { enabled, locked }, email, push }` for a doer,
+ * `PUT` takes `{ email, push }`. Today the endpoint is client-only (`@Roles(CLIENT)`),
+ * so a doer gets 403 and the card says the settings are not available yet instead of
+ * showing switches that save nothing.
+ */
+export interface NotificationPreferencesDto {
+  inApp?: { enabled?: boolean; locked?: boolean };
+  email?: boolean;
+  push?: boolean;
+}
+
+export function mapNotificationPreferences(dto: NotificationPreferencesDto | null | undefined): NotificationPreferences {
+  return { emailEnabled: dto?.email ?? true, pushEnabled: dto?.push ?? false, available: true };
+}
 
 export async function fetchNotificationPreferences(): Promise<NotificationPreferences> {
   if (isDemo()) {
@@ -127,18 +145,12 @@ export async function fetchNotificationPreferences(): Promise<NotificationPrefer
     return demoRespond(() => demoPrefs);
   }
   try {
-    const res = await api.get<{
-      emailNotifications?: boolean;
-      emailEnabled?: boolean;
-      pushNotifications?: boolean;
-      pushEnabled?: boolean;
-    }>("/users/me/notification-preferences");
-    return {
-      emailEnabled: res?.emailEnabled ?? res?.emailNotifications ?? true,
-      pushEnabled: res?.pushEnabled ?? res?.pushNotifications ?? false,
-    };
-  } catch {
-    return { emailEnabled: true, pushEnabled: false };
+    return mapNotificationPreferences(await api.get<NotificationPreferencesDto>("/users/me/notification-preferences"));
+  } catch (cause) {
+    if (cause instanceof ApiError && (cause.status === 403 || cause.status === 404 || cause.status === 501)) {
+      return { emailEnabled: true, pushEnabled: false, available: false };
+    }
+    throw cause;
   }
 }
 
@@ -146,14 +158,12 @@ export async function updateNotificationPreferences(next: NotificationPreference
   if (isDemo()) {
     const { demoRespond } = await loadDemoData();
     return demoRespond(() => {
-      demoPrefs = { ...next };
+      demoPrefs = { ...next, available: true };
       return demoPrefs;
     });
   }
-  await api.put("/users/me/notification-preferences", {
-    emailNotifications: next.emailEnabled,
-    pushNotifications: next.pushEnabled,
-  });
+  if (!next.available) throw new Error("Notification settings are not available yet.");
+  await api.put("/users/me/notification-preferences", { email: next.emailEnabled, push: next.pushEnabled });
   return next;
 }
 

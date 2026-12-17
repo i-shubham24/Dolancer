@@ -90,3 +90,20 @@ export function timelineStep(
       return "offer";
   }
 }
+
+/**
+ * Where a part of the work stands, as lifecycle stages rather than a percent.
+ * Progress is a stage note the doer writes (PRD §10.5); the supervisor decides what
+ * the client sees, so the doer app never shows or sets a percentage.
+ */
+export function workStage(project: {
+  status: ProjectStatus;
+  doerStatus?: DoerProjectStatus | null;
+}): { step: 0 | 1 | 2 | 3; total: 3; label: string } {
+  if (project.status === "completed" || project.doerStatus === "approved") return { step: 3, total: 3, label: "Done" };
+  if (project.status === "in_review" || project.status === "delivered" || project.doerStatus === "submitted" || project.doerStatus === "awaiting_client") {
+    return { step: 2, total: 3, label: "With supervisor" };
+  }
+  if (project.doerStatus === "not_started") return { step: 0, total: 3, label: "Not started" };
+  return { step: 1, total: 3, label: project.doerStatus === "changes_requested" ? "Making changes" : "Working" };
+}

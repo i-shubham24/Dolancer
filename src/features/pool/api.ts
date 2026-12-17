@@ -111,7 +111,12 @@ export async function fetchPool(input: {
     api.get<{ items?: OfferOrPoolDto[]; nextCursor?: string | null } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
     api
       .get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/pool${qs}`)
-      .catch(() => [] as OfferOrPoolDto[]),
+      // The open pool (DO-008) is a later fallback. Only "not there yet" is treated as
+      // empty; any other failure is shown, not hidden.
+      .catch((cause: unknown) => {
+        if (cause instanceof ApiError && cause.status === 404) return [] as OfferOrPoolDto[];
+        throw cause;
+      }),
   ]);
 
   const directList = Array.isArray(directRes) ? directRes : (directRes?.items ?? []);
@@ -203,6 +208,29 @@ export async function claimProject(target: ClaimTarget): Promise<RpcResult<true>
 
 export type DeclineReasonCode = "not_my_area" | "schedule_full" | "payout_low" | "deadline_tight" | "other";
 
+const DECLINE_REASON_TEXT: Record<DeclineReasonCode, string> = {
+  not_my_area: "Not my area",
+  schedule_full: "Schedule is full",
+  payout_low: "Payout too low",
+  deadline_tight: "Deadline too tight",
+  other: "Other",
+};
+
+/** DO-007 decline body: `{ reason }`, optional free text up to 500 characters. */
+export function declineBody(code?: DeclineReasonCode): { reason?: string } {
+  return code ? { reason: DECLINE_REASON_TEXT[code] } : {};
+}
+
+/** DO-007 `GET /doer/offers/:id/attachments/:fileId` returns a signed URL to the redacted file. */
+export async function fetchOfferAttachmentUrl(offerId: string, fileId: string): Promise<string> {
+  if (isDemo()) throw new Error("Files can't be opened in the demo.");
+  const res = await api.get<{ url?: string }>(
+    `/doer/offers/${encodeURIComponent(offerId)}/attachments/${encodeURIComponent(fileId)}`,
+  );
+  if (!res?.url) throw new Error("That file can't be opened right now.");
+  return res.url;
+}
+
 export async function declineOffer(input: { offerId: string; reasonCode?: DeclineReasonCode }): Promise<RpcResult<true>> {
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
@@ -217,10 +245,7 @@ export async function declineOffer(input: { offerId: string; reasonCode?: Declin
   }
 
   try {
-    await api.post(
-      `/doer/offers/${encodeURIComponent(input.offerId)}/decline`,
-      input.reasonCode ? { reasonCode: input.reasonCode } : {},
-    );
+    await api.post(`/doer/offers/${encodeURIComponent(input.offerId)}/decline`, declineBody(input.reasonCode));
     return { ok: true, data: true };
   } catch (cause) {
     if (cause instanceof ApiError && (cause.status === 404 || cause.status === 409 || cause.status === 410)) {

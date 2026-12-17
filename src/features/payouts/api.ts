@@ -3,7 +3,8 @@ import { toPaise } from "@/lib/paise";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { IFSC_PATTERN, sameName } from "@/features/verification/api";
-import { fetchEarningsPayload } from "@/features/earnings/api";
+import { fetchEarningsPayload, type EarningsPayoutDto } from "@/features/earnings/api";
+import { hoursBetween, payoutBandFromPaise, track, trackNew } from "@/lib/analytics";
 
 export type PayoutMethodKind = "upi" | "bank";
 
@@ -26,6 +27,8 @@ export type PayoutStatus = "sending" | "paid" | "failed" | "rerouted" | "withhel
 export interface Payout {
   id: string;
   projectId: string;
+  /** DO-010 `projectLabel`, e.g. "Design · Brand identity". */
+  projectLabel?: string | null;
   amountPaise: number;
   grossPaise: number;
   tdsPaise: number;
@@ -152,30 +155,50 @@ export async function fetchPayouts(): Promise<Payout[]> {
     return demoRespond(() => demo.payouts);
   }
 
-  const data = await fetchEarningsPayload();
-  const rows = data?.payouts ?? [];
-  return rows.map((row) => {
+  const payouts = mapPayouts((await fetchEarningsPayload())?.payouts);
+  // `payout_received` once per payout this device sees reach "paid".
+  const paid = new Map(payouts.filter((payout) => payout.status === "paid").map((payout) => [payout.id, payout]));
+  trackNew("payouts", [...paid.keys()], (id) => {
+    const payout = paid.get(id);
+    if (!payout) return;
+    const hours = hoursBetween(payout.approvedAt, payout.settledAt);
+    track("payout_received", {
+      amount_band: payoutBandFromPaise(payout.netPaise),
+      ...(hours === undefined ? {} : { days_since_approval: Math.round(hours / 24) }),
+    });
+  });
+  return payouts;
+}
+
+/** DO-010 payout rows to the app shape. A malformed row is skipped, not fatal. */
+export function mapPayouts(rows: EarningsPayoutDto[] | null | undefined): Payout[] {
+  return (rows ?? []).flatMap((row) => {
+    if (!row || typeof row.id !== "string") return [];
     const status = normalizePayoutStatus(row.status);
-    const gross = toPaise(row.grossInrMinor ?? row.amountPaise ?? 0);
+    const gross = toPaise(row.grossInrMinor ?? 0);
     const tds = toPaise(row.tdsInrMinor ?? 0);
     const net =
       row.netInrMinor !== undefined && row.netInrMinor !== null
         ? toPaise(row.netInrMinor)
         : Math.max(0, gross - tds);
-    return {
-      id: row.id,
-      projectId: row.projectId,
-      amountPaise: gross,
-      grossPaise: gross,
-      tdsPaise: tds,
-      netPaise: net,
-      status,
-      methodKind: row.methodKind ?? row.methodType ?? "bank",
-      methodName: row.methodName ?? row.methodDisplay ?? "Bank account",
-      utr: row.utr ?? null,
-      approvedAt: row.approvedAt ?? row.createdAt ?? new Date().toISOString(),
-      settledAt: row.settledAt ?? null,
-    };
+    const kind: PayoutMethodKind = row.method?.kind === "upi" ? "upi" : "bank";
+    return [
+      {
+        id: row.id,
+        projectId: row.projectId ?? "",
+        projectLabel: row.projectLabel ?? (row.kind === "referral_bonus" ? "Referral bonus" : null),
+        amountPaise: gross,
+        grossPaise: gross,
+        tdsPaise: tds,
+        netPaise: net,
+        status,
+        methodKind: kind,
+        methodName: row.method?.label ?? (kind === "upi" ? "UPI" : "Bank account"),
+        utr: row.utr ?? null,
+        approvedAt: row.approvedAt ?? row.settledAt ?? "",
+        settledAt: row.settledAt ?? null,
+      },
+    ];
   });
 }
 

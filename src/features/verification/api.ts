@@ -1,5 +1,5 @@
 import { api } from "@/lib/api-client";
-import { track } from "@/lib/analytics";
+import { hoursBetween, track } from "@/lib/analytics";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { checkFileContent, redrawImage } from "@/lib/input-safety";
@@ -68,12 +68,29 @@ export async function fetchKycStatus(): Promise<KycStatus> {
     return demoRespond(() => demo.kyc);
   }
 
-  const res = await api.get<{ status?: string }>("/doer/verification");
+  // DO-005: `{ status, rejectedReason, submittedAt, verifiedAt, documents, panLast4, payoutMethodOnFile }`.
+  const res = await api.get<{ status?: string; submittedAt?: string | null; verifiedAt?: string | null }>(
+    "/doer/verification",
+  );
   const mapped = mapVerificationStatus(res?.status);
-  if (mapped === "approved") {
-    track("verification_approved", { hours_to_approve: 0 });
-  }
+  trackVerificationChange(mapped, res?.submittedAt, res?.verifiedAt);
   return mapped;
+}
+
+const KYC_SEEN_KEY = "dolancer.kyc.seen";
+
+/** `verification_approved` fires once, on the change to approved, with the real wait if known. */
+function trackVerificationChange(status: KycStatus, submittedAt?: string | null, verifiedAt?: string | null): void {
+  try {
+    const previous = localStorage.getItem(KYC_SEEN_KEY);
+    if (status === "approved" && previous !== null && previous !== "approved") {
+      const hours = hoursBetween(submittedAt, verifiedAt);
+      track("verification_approved", hours === undefined ? {} : { hours_to_approve: hours });
+    }
+    localStorage.setItem(KYC_SEEN_KEY, status);
+  } catch {
+    // Storage blocked: skip the event rather than fire it on every read.
+  }
 }
 
 async function uploadIdentityDocument(type: "PAN" | "PHOTO_ID", file: File): Promise<string> {
@@ -134,7 +151,7 @@ export async function submitKyc(input: {
     return demoRespond(() => {
       demo.kyc = "submitted";
       demoApproveKycSoon();
-      track("verification_submitted", { days_since_signup: 0 });
+      track("verification_submitted", {});
       return demo.kyc;
     });
   }
@@ -171,6 +188,7 @@ export async function submitKyc(input: {
     photoIdDocumentId,
     photoIdType: input.photoIdType,
   });
-  track("verification_submitted", { days_since_signup: 0 });
+  // Days since signup is left out: no endpoint returns the signup date yet.
+  track("verification_submitted", {});
   return mapVerificationStatus(res?.status ?? "SUBMITTED");
 }

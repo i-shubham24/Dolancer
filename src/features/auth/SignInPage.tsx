@@ -1,41 +1,17 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams, Link, useLocation } from "react-router-dom";
-import { ArrowLeft, Check, Mail } from "lucide-react";
+import { ArrowLeft, Mail } from "lucide-react";
 import { motion, useReducedMotion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { Turnstile, turnstileConfigured } from "@/components/Turnstile";
 import { StitchCard } from "@/components/stitch/StitchPrimitives";
 import { isDemo } from "@/lib/demo-mode";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { emailSchema, otpCodeSchema } from "@/lib/validations";
 import { destinationAfterSignIn, NON_DOER_ERROR, sendEmailOtp, verifyEmailOtp, signInWithGoogle, signInDemo } from "./api";
-import { cn } from "@/lib/cn";
 
 type Stage = "email" | "code";
-
-/**
- * A consent tick in the app's own style. It stays a real checkbox inside a label,
- * because the text holds links, and a link cannot sit inside a button.
- */
-function ConsentTick({ checked, onChange, children }: { checked: boolean; onChange: (checked: boolean) => void; children: React.ReactNode }) {
-  return (
-    <label className="flex min-h-[44px] cursor-pointer items-start gap-3 py-1">
-      <input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} className="peer sr-only" />
-      <span
-        className={cn(
-          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md transition-colors peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary",
-          checked ? "bg-success-dot text-white" : "bg-white ring-2 ring-line-card",
-        )}
-        aria-hidden="true"
-      >
-        {checked ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : null}
-      </span>
-      <span>{children}</span>
-    </label>
-  );
-}
 
 export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const titleRef = useRef<HTMLDivElement>(null);
@@ -44,19 +20,8 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [captchaToken, setCaptchaToken] = useState<string | null>(null);
-  // Spam-check tokens work once. Bumping this draws a fresh widget after each send.
-  const [captchaRound, setCaptchaRound] = useState(0);
-  const needsCaptcha = !isDemo() && turnstileConfigured();
-  function spendCaptcha() {
-    setCaptchaToken(null);
-    setCaptchaRound((round) => round + 1);
-  }
   const [cooldown, setCooldown] = useState(0);
   const [sends, setSends] = useState(0);
-  const [ageConfirmed, setAgeConfirmed] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(false);
-  const [privacyAccepted, setPrivacyAccepted] = useState(false);
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const location = useLocation();
@@ -66,7 +31,6 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   const oauthError = params.get("error");
   const isSignUp = mode === "sign-up";
   const sendLimitReached = sends >= 5;
-  const canCreateAccount = !isSignUp || (ageConfirmed && termsAccepted && privacyAccepted);
 
   useEffect(() => {
     const refCode = params.get("ref")?.trim();
@@ -87,10 +51,6 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
 
   /** Demo mode sends no email and needs no code: straight in as the sample doer. */
   async function enterDemo() {
-    if (isSignUp && !canCreateAccount) {
-      setError("Confirm that you are 18 or older and accept the Terms and Privacy Policy before creating an account.");
-      return;
-    }
     await signInDemo();
     navigate(next, { replace: true });
   }
@@ -98,11 +58,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   async function handleSendCode(event: React.FormEvent) {
     event.preventDefault();
     if (isDemo()) return enterDemo();
-    if (!canCreateAccount) {
-      setError("Confirm that you are 18 or older and accept the Terms and Privacy Policy before creating an account.");
-      return;
-    }
-    
+
     const parseResult = emailSchema.safeParse(email.trim());
     if (!parseResult.success) {
       setError(parseResult.error.errors[0]?.message || "Invalid email");
@@ -112,8 +68,7 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     setBusy(true);
     setError(null);
     try {
-      await sendEmailOtp(parseResult.data, isSignUp, captchaToken);
-      spendCaptcha();
+      await sendEmailOtp(parseResult.data, isSignUp);
       setStage("code");
       setSends((count) => count + 1);
       setCooldown(30);
@@ -125,12 +80,11 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
   }
 
   async function handleResend() {
-    if (isDemo() || busy || cooldown > 0 || sendLimitReached || (needsCaptcha && !captchaToken)) return;
+    if (isDemo() || busy || cooldown > 0 || sendLimitReached) return;
     setBusy(true);
     setError(null);
     try {
-      await sendEmailOtp(email.trim(), isSignUp, captchaToken);
-      spendCaptcha();
+      await sendEmailOtp(email.trim(), isSignUp);
       setSends((count) => count + 1);
       setCooldown(30);
     } catch (cause) {
@@ -154,11 +108,10 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
     try {
       const outcome = await verifyEmailOtp(email.trim(), parseResult.data, isSignUp);
       if (outcome.status === "needs_signup") {
+        // The 18+, Terms (with IP and confidentiality) and Privacy ticks are on the
+        // onboarding page, so a new email from either page passes them before any
+        // consent is sent (FR-DO-003, FR-DO-018).
         navigate(`/onboarding/country?next=${encodeURIComponent(next)}`, { replace: true });
-        return;
-      }
-      if (outcome.status === "needs_2fa") {
-        setError("Two-factor authentication is required on this account. Enter your authenticator code after signing in.");
         return;
       }
       navigate(await destinationAfterSignIn(next), { replace: true });
@@ -175,10 +128,6 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
 
   async function handleGoogle() {
     if (isDemo()) return enterDemo();
-    if (!canCreateAccount) {
-      setError("Confirm that you are 18 or older and accept the Terms and Privacy Policy before creating an account.");
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
@@ -281,28 +230,21 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             />
           </div>
           {isSignUp ? (
-            <div className="space-y-3 rounded-2xl border border-line-card bg-surface-2 p-4 text-sm text-ink-2">
-              <ConsentTick checked={ageConfirmed} onChange={setAgeConfirmed}>
-                I confirm that I am 18 years of age or older.
-              </ConsentTick>
-              <ConsentTick checked={termsAccepted} onChange={setTermsAccepted}>
-                I agree to the <Link to="/legal/terms" className="font-bold underline underline-offset-2">Terms and Conditions</Link> (including assignment of IP from creation and confidentiality).
-              </ConsentTick>
-              <ConsentTick checked={privacyAccepted} onChange={setPrivacyAccepted}>
-                I have read the <Link to="/legal/privacy" className="font-bold underline underline-offset-2">Privacy Policy</Link>.
-              </ConsentTick>
-            </div>
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Next you add your details, confirm you are 18 or older and accept the{" "}
+              <Link to="/legal/terms" className="font-bold underline underline-offset-2">Terms</Link> and{" "}
+              <Link to="/legal/privacy" className="font-bold underline underline-offset-2">Privacy Policy</Link>.
+            </p>
           ) : null}
           <Button
             type="submit"
             size="lg"
             className="w-full min-h-[44px]"
-            disabled={busy || !email.trim() || !canCreateAccount || (needsCaptcha && !captchaToken)}
+            disabled={busy || !email.trim()}
           >
             <Mail className="h-4 w-4" aria-hidden="true" />
             {busy ? "Sending code..." : "Email me a code"}
           </Button>
-          <Turnstile key={captchaRound} onVerify={setCaptchaToken} />
         </form>
       ) : (
         <form onSubmit={handleVerify} className="space-y-4">
@@ -349,14 +291,12 @@ export function SignInPage({ mode }: { mode: "sign-in" | "sign-up" }) {
             <button
               type="button"
               onClick={() => void handleResend()}
-              disabled={busy || cooldown > 0 || sendLimitReached || (needsCaptcha && !captchaToken)}
+              disabled={busy || cooldown > 0 || sendLimitReached}
               className="min-h-[44px] shrink-0 px-2 font-bold text-ink underline decoration-2 underline-offset-2 disabled:text-ink-3 disabled:no-underline"
             >
               Resend code
             </button>
           </div>
-          {/* A resend needs its own spam check, drawn once the cooldown is over. */}
-          {needsCaptcha && cooldown <= 0 && !sendLimitReached ? <Turnstile key={captchaRound} onVerify={setCaptchaToken} /> : null}
         </form>
       )}
 

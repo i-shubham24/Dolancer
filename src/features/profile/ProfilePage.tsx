@@ -19,11 +19,7 @@ import {
   Trash2,
   Wallet,
 } from "lucide-react";
-import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
-import { loadDemoData } from "@/lib/demo-load";
-import { normalizeDoerLevel } from "@/api/adapters";
-import { track } from "@/lib/analytics";
 import { qk } from "@/lib/query-keys";
 import { useAuth } from "@/providers/AuthProvider";
 import { CARD, cardMotion } from "@/components/app/card-styles";
@@ -31,7 +27,7 @@ import { CardGrid, PageHeader } from "@/components/app/page";
 import { LineTexture } from "@/components/app/LineTexture";
 import { cn } from "@/lib/cn";
 import { Button } from "@/components/ui/button";
-import { Input, Textarea, Label } from "@/components/ui/input";
+import { Input, Label } from "@/components/ui/input";
 import { useGateState, useProfile } from "@/features/dashboard/queries";
 import {
   fetchNotificationPreferences,
@@ -41,94 +37,10 @@ import {
 import { preloadRoute } from "@/lib/preload";
 import { toUserError } from "@/lib/user-error";
 import { enrollMfaTotp, verifyMfaChallenge, unenrollMfa, listMfaFactors, updateProfileBasics } from "@/features/auth/api";
+import { addPortfolioItem, fetchLevel, fetchPortfolio, openPortfolioFile, removePortfolioItem } from "./api";
 import { useSetupSteps } from "@/features/home/steps";
 import { profileBasicsSchema, safeHttpsUrlSchema, validateOrThrow } from "@/lib/validations";
 import { cleanName, cleanPhone, cleanText } from "@/lib/input-safety";
-import type { PortfolioItem } from "@/types/domain";
-
-interface LevelApiDto {
-  level?: number | string;
-  averageRating?: number | null;
-  ratingAvg?: number | null;
-  ratingCount?: number;
-  completedProjects?: number;
-  projectsCompleted?: number;
-  portfolio?: PortfolioItem[];
-  recentRatings?: Array<{ id: string; category?: string; rating: number; comment?: string | null; ratedAt?: string }>;
-}
-
-/**
- * 3-tier PRD level ladder (`GET /api/v1/doer/level`): 1 -> 2 (10 & 4.0) -> 3 (30 & 4.0)
- */
-async function fetchLevel(): Promise<{
-  average: number | null;
-  count: number;
-  level: 1 | 2 | 3;
-  portfolio: PortfolioItem[];
-  recentRatings: Array<{ id: string; category?: string; rating: number; comment?: string | null; ratedAt?: string }>;
-}> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => ({
-      ...demo.rating,
-      level: normalizeDoerLevel(demo.rating.level),
-      portfolio: demo.portfolio,
-      recentRatings: [],
-    }));
-  }
-
-  const data = await api.get<LevelApiDto>("/doer/level");
-  const rawAvg = data?.averageRating ?? data?.ratingAvg ?? null;
-  const average = rawAvg == null ? null : Number(rawAvg);
-  const count = Number(data?.completedProjects ?? data?.projectsCompleted ?? data?.ratingCount ?? 0);
-  const numericLevel = normalizeDoerLevel(data?.level);
-  if (numericLevel > 1) {
-    track("level_up", { new_level: `L${numericLevel}`, projects_completed: count });
-  }
-  return {
-    average: average !== null && Number.isFinite(average) ? average : null,
-    count,
-    level: numericLevel,
-    portfolio: data?.portfolio ?? [],
-    recentRatings: data?.recentRatings ?? [],
-  };
-}
-
-async function addPortfolioItem(input: {
-  title: string;
-  category: string;
-  url: string | null;
-  description?: string;
-}): Promise<PortfolioItem> {
-  if (isDemo()) {
-    const { demo, demoId, demoRespond } = await loadDemoData();
-    return demoRespond(() => {
-      const item: PortfolioItem = {
-        id: demoId("port"),
-        title: input.title,
-        category: input.category,
-        url: input.url,
-        description: input.description,
-        createdAt: new Date().toISOString(),
-      };
-      demo.portfolio.unshift(item);
-      return item;
-    });
-  }
-
-  return api.post<PortfolioItem>("/doer/portfolio", input);
-}
-
-async function removePortfolioItem(id: string): Promise<void> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => {
-      demo.portfolio = demo.portfolio.filter((item) => item.id !== id);
-    });
-  }
-
-  await api.delete(`/doer/portfolio/${encodeURIComponent(id)}`);
-}
 
 const L2_REVIEWS = 10;
 const L3_REVIEWS = 30;
@@ -159,10 +71,10 @@ export function ProfilePage() {
 
   const [fullName, setFullName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
+  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: fetchPortfolio });
   const [portTitle, setPortTitle] = useState("");
-  const [portCategory, setPortCategory] = useState("Writing & Content");
   const [portUrl, setPortUrl] = useState("");
-  const [portDesc, setPortDesc] = useState("");
+  const [portFile, setPortFile] = useState<File | null>(null);
 
   const seeded = useRef(false);
   useEffect(() => {
@@ -194,22 +106,23 @@ export function ProfilePage() {
       const title = cleanText(portTitle, 120).trim();
       if (title.length < 3) throw new Error("Add a short title (at least 3 characters).");
       const trimmedUrl = portUrl.trim();
+      if (!trimmedUrl && !portFile) throw new Error("Add a link or choose a file.");
       if (trimmedUrl) {
         validateOrThrow(safeHttpsUrlSchema, trimmedUrl);
       }
-      return addPortfolioItem({
-        title,
-        category: cleanText(portCategory, 60).trim() || "General",
-        url: trimmedUrl || null,
-        description: cleanText(portDesc, 400).trim() || undefined,
-      });
+      if (portFile && portFile.size > 25 * 1024 * 1024) throw new Error("Files must be under 25MB.");
+      if (portFile && !/\.(pdf|png|jpe?g|webp|docx?)$/i.test(portFile.name)) {
+        throw new Error("Upload a PDF, image or Word document.");
+      }
+      return addPortfolioItem({ title, url: portFile ? null : trimmedUrl || null, file: portFile });
     },
     onSuccess: () => {
       toast.success("Portfolio sample added.");
       setPortTitle("");
       setPortUrl("");
-      setPortDesc("");
-      void queryClient.invalidateQueries({ queryKey: qk.rating() });
+      setPortFile(null);
+      void queryClient.invalidateQueries({ queryKey: ["portfolio"] });
+      void queryClient.invalidateQueries({ queryKey: qk.gate() });
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not add portfolio sample.")),
   });
@@ -218,7 +131,8 @@ export function ProfilePage() {
     mutationFn: removePortfolioItem,
     onSuccess: () => {
       toast.success("Removed.");
-      void queryClient.invalidateQueries({ queryKey: qk.rating() });
+      void queryClient.invalidateQueries({ queryKey: ["portfolio"] });
+      void queryClient.invalidateQueries({ queryKey: qk.gate() });
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not remove sample.")),
   });
@@ -226,7 +140,7 @@ export function ProfilePage() {
   const name = profile.data?.full_name?.trim() || user?.email || "Your account";
   const initial = (profile.data?.full_name?.trim()?.[0] ?? user?.email?.[0] ?? "D").toUpperCase();
   const average = level.data?.average ?? null;
-  const portfolioItems = level.data?.portfolio ?? [];
+  const portfolioItems = portfolio.data ?? [];
 
   const setupSteps = useSetupSteps();
   const setup = setupSteps.loading
@@ -379,10 +293,12 @@ export function ProfilePage() {
                 {level.data?.recentRatings.slice(0, 4).map((item) => (
                   <li key={item.id} className="rounded-xl bg-panel/60 px-3 py-2 text-xs">
                     <div className="flex items-center justify-between font-bold text-ink">
-                      <span>{item.category ?? "Completed project"}</span>
-                      <span>{item.rating.toFixed(1)} / 5</span>
+                      <span>{item.projectLabel}</span>
+                      <span>{item.stars.toFixed(1)} / 5</span>
                     </div>
-                    {item.comment ? <p className="mt-1 text-ink-2">{item.comment}</p> : null}
+                    {item.source ? (
+                      <p className="mt-1 text-ink-2">From the {item.source === "supervisor" ? "supervisor" : "client"}</p>
+                    ) : null}
                   </li>
                 ))}
               </ul>
@@ -398,7 +314,7 @@ export function ProfilePage() {
               </div>
               <div>
                 <h2 id="portfolio" className="text-[15px] font-extrabold tracking-[-0.02em]">Portfolio samples</h2>
-                <p className="text-xs text-ink-muted">Add past work links so supervisors see your strengths before sending offers.</p>
+                <p className="text-xs text-ink-muted">Links or files. Supervisors see them before sending offers; clients never do.</p>
               </div>
             </div>
           </div>
@@ -410,7 +326,16 @@ export function ProfilePage() {
                   <div className="min-w-0">
                     <p className="truncate text-sm font-extrabold">{item.title}</p>
                     <p className="text-xs font-semibold text-ink-muted">{item.category}</p>
-                    {item.description ? <p className="mt-1 text-xs text-ink-2 line-clamp-2">{item.description}</p> : null}
+                    {item.type === "file" && !isDemo() ? (
+                      <button
+                        type="button"
+                        onClick={() => void openPortfolioFile(item.id).catch((error: Error) => toast.error(toUserError(error, "That file can't be opened right now.")))}
+                        className="mt-1.5 inline-flex items-center gap-1 text-xs font-bold text-primary hover:underline"
+                      >
+                        Open file
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    ) : null}
                     {item.url ? (
                       <a
                         href={item.url}
@@ -449,16 +374,6 @@ export function ProfilePage() {
               />
             </div>
             <div className="space-y-1">
-              <Label htmlFor="portCategory" className="text-xs text-ink-2">Discipline</Label>
-              <Input
-                id="portCategory"
-                value={portCategory}
-                maxLength={60}
-                onChange={(e) => setPortCategory(cleanText(e.target.value, 60))}
-                placeholder="Writing & Content"
-              />
-            </div>
-            <div className="space-y-1">
               <Label htmlFor="portUrl" className="text-xs text-ink-2">Public HTTPS link</Label>
               <Input
                 id="portUrl"
@@ -469,15 +384,13 @@ export function ProfilePage() {
                 placeholder="https://..."
               />
             </div>
-            <div className="space-y-1 sm:col-span-2">
-              <Label htmlFor="portDesc" className="text-xs text-ink-2">Short note (optional)</Label>
-              <Textarea
-                id="portDesc"
-                rows={1}
-                value={portDesc}
-                maxLength={400}
-                onChange={(e) => setPortDesc(cleanText(e.target.value, 400))}
-                placeholder="What problem it solved and your role..."
+            <div className="space-y-1">
+              <Label htmlFor="portFile" className="text-xs text-ink-2">Or a file (PDF, image, Word)</Label>
+              <Input
+                id="portFile"
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx"
+                onChange={(e) => setPortFile(e.target.files?.[0] ?? null)}
               />
             </div>
             <div className="flex items-end">
@@ -542,7 +455,8 @@ export function ProfilePage() {
 
         <NotificationPreferencesCard />
 
-        {(isDemo() || import.meta.env.VITE_ENABLE_2FA === "true") ? <MfaSecurityCard /> : null}
+        {/* Two-factor sign-in stays demo only until the backend asks for the code at sign-in. */}
+        {isDemo() ? <MfaSecurityCard /> : null}
       </CardGrid>
     </div>
   );
@@ -566,6 +480,8 @@ function NotificationPreferencesCard() {
 
   const emailEnabled = prefs.data?.emailEnabled ?? true;
   const pushEnabled = prefs.data?.pushEnabled ?? false;
+  const available = prefs.data?.available ?? false;
+  const locked = prefs.isLoading || update.isPending || !available;
 
   return (
     <motion.section variants={cardMotion} className={cn(CARD, "gap-4 lg:col-span-2")} aria-labelledby="notif-prefs">
@@ -580,6 +496,11 @@ function NotificationPreferencesCard() {
           <p className="text-xs text-ink-muted">
             In-app alerts stay on for active work, offers and payouts. Choose optional email and browser alerts below.
           </p>
+          {prefs.isError ? (
+            <p className="mt-1 text-xs font-bold text-danger-ink">These settings did not load. Try again later.</p>
+          ) : !prefs.isLoading && !available ? (
+            <p className="mt-1 text-xs font-bold text-warning-ink">Changing these is not available yet.</p>
+          ) : null}
         </div>
       </div>
 
@@ -594,8 +515,8 @@ function NotificationPreferencesCard() {
             role="switch"
             aria-label="Email notifications"
             aria-checked={emailEnabled}
-            disabled={prefs.isLoading || update.isPending}
-            onClick={() => update.mutate({ emailEnabled: !emailEnabled, pushEnabled })}
+            disabled={locked}
+            onClick={() => update.mutate({ emailEnabled: !emailEnabled, pushEnabled, available })}
             className={cn(
               "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50",
               emailEnabled ? "bg-primary" : "bg-line-subtle",
@@ -620,8 +541,8 @@ function NotificationPreferencesCard() {
             role="switch"
             aria-label="Push alerts"
             aria-checked={pushEnabled}
-            disabled={prefs.isLoading || update.isPending}
-            onClick={() => update.mutate({ emailEnabled, pushEnabled: !pushEnabled })}
+            disabled={locked}
+            onClick={() => update.mutate({ emailEnabled, pushEnabled: !pushEnabled, available })}
             className={cn(
               "relative inline-flex h-7 w-12 shrink-0 items-center rounded-full p-0.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-50",
               pushEnabled ? "bg-primary" : "bg-line-subtle",
@@ -675,7 +596,7 @@ function MfaSecurityCard() {
       await verifyMfaChallenge(enrollData.id, cleaned);
     },
     onSuccess: () => {
-      toast.success("Two-factor authentication enabled successfully!");
+      toast.success("Two-factor sign-in is on.");
       setEnrollData(null);
       setVerificationCode("");
       void queryClient.invalidateQueries({ queryKey: qk.mfa() });

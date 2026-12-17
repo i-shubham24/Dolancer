@@ -46,6 +46,8 @@ export interface InboxThread {
   title: string;
   category: string;
   projectId: string | null;
+  /** This doer's part id, the key for `/work/:id`. */
+  workId: string | null;
   offerId: string | null;
   status: ProjectStatus | null;
   workingDocUrl: string | null;
@@ -207,13 +209,45 @@ export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
     return demoRespond(() => demo.messages[projectId] ?? []);
   }
 
-  const res = await api.get<{ items?: InternalMessageDto[]; messages?: InternalMessageDto[] } | InternalMessageDto[]>(
-    `/projects/${encodeURIComponent(projectId)}/internal-messages`,
+  // Follow `nextCursor` back through history (`?before=`), capped so a huge thread
+  // cannot stall the page. The cap is generous: 10 pages of 100.
+  const all: ChatMessage[] = [];
+  let before: string | null = null;
+  for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
+    const result = await fetchMessagePage(projectId, { before, limit: 100 });
+    all.unshift(...result.messages);
+    if (!result.nextCursor) break;
+    before = result.nextCursor;
+  }
+  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+const MAX_HISTORY_PAGES = 10;
+
+/**
+ * One page of `GET /projects/:id/internal-messages?before=&limit=` (`ListMessagesQueryDto`).
+ * Response (`chat.service.ts` getHistory): `{ channel, messages (oldest first), hasMore,
+ * nextCursor, readOnly, canSend }`. A message that fails to map is skipped.
+ */
+export async function fetchMessagePage(
+  projectId: string,
+  options: { before?: string | null; limit?: number } = {},
+): Promise<{ messages: ChatMessage[]; nextCursor: string | null }> {
+  const query = new URLSearchParams();
+  if (options.before) query.set("before", options.before);
+  if (options.limit) query.set("limit", String(options.limit));
+  const qs = query.toString() ? `?${query.toString()}` : "";
+  const res = await api.get<{ messages?: InternalMessageDto[]; nextCursor?: string | null }>(
+    `/projects/${encodeURIComponent(projectId)}/internal-messages${qs}`,
   );
-  const rows = Array.isArray(res) ? res : (res?.items ?? res?.messages ?? []);
-  return rows
-    .map((dto) => mapChatMessage(projectId, dto))
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const messages = (res?.messages ?? []).flatMap((dto) => {
+    try {
+      return dto ? [mapChatMessage(projectId, dto)] : [];
+    } catch {
+      return [];
+    }
+  });
+  return { messages, nextCursor: res?.nextCursor ?? null };
 }
 
 export async function sendMessage(
@@ -310,6 +344,7 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           title: taskTitle(project),
           category: project.category,
           projectId: project.id,
+          workId: project.id,
           offerId: null,
           status: project.status,
           workingDocUrl: project.workingDocUrl,
@@ -325,6 +360,7 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           title: invite.title,
           category: invite.category,
           projectId: null,
+          workId: null,
           offerId: invite.offerId,
           status: null,
           workingDocUrl: null,
@@ -343,7 +379,8 @@ export async function fetchInbox(): Promise<InboxThread[]> {
   const chats = await Promise.all(
     projects.map(async (project) => {
       try {
-        const messages = await fetchMessages(project.projectId);
+        // Only the newest message is needed for the inbox row, not the whole history.
+        const { messages } = await fetchMessagePage(project.projectId, { limit: 1 });
         const last = messages[messages.length - 1] ?? null;
         return { project, last };
       } catch {
@@ -359,6 +396,7 @@ export async function fetchInbox(): Promise<InboxThread[]> {
       title: taskTitle(project),
       category: project.category,
       projectId: project.projectId,
+      workId: project.id,
       offerId: null,
       status: project.status,
       workingDocUrl: project.workingDocUrl,

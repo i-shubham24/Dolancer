@@ -71,7 +71,23 @@ function writeRefreshToken(token: string | null): void {
  * until HTTP-only cookie sessions land (NFR-011).
  */
 let memorySession: AuthSession | null = null;
-let pendingSignup: { token: string; email: string } | null = null;
+
+/**
+ * The short-lived signup token from `verify-code` (AUTH-002: a 30 minute JWT scoped to
+ * signup only). It is kept in sessionStorage with its expiry so a reload during
+ * onboarding does not lose it. It grants nothing but `POST /auth/signup`, and it is
+ * removed as soon as signup succeeds, the user signs out, or it expires.
+ */
+export interface SignupContext {
+  token: string;
+  email: string;
+  expiresAt: number;
+}
+
+const SIGNUP_KEY = "dolancer.signup";
+/** Used when the server does not say how long the token lasts (AUTH-002 plans 1800 s). */
+const DEFAULT_SIGNUP_TTL_SECONDS = 30 * 60;
+let memorySignup: SignupContext | null = null;
 
 /** Remove any legacy persisted auth tokens from localStorage and sessionStorage. */
 function purgeLegacyAuthStorage(): void {
@@ -124,7 +140,7 @@ export function clearStoredSession(): void {
   } catch {
     // Ignore storage errors
   }
-  pendingSignup = null;
+  clearSignupContext();
   setStoredSession(null);
 }
 
@@ -132,16 +148,56 @@ export function getAccessToken(): string | null {
   return memorySession?.accessToken ?? null;
 }
 
-export function setSignupContext(token: string, email: string): void {
-  pendingSignup = { token, email };
+export function setSignupContext(token: string, email: string, expiresInSeconds?: number | null): void {
+  const ttl =
+    typeof expiresInSeconds === "number" && Number.isFinite(expiresInSeconds) && expiresInSeconds > 0
+      ? expiresInSeconds
+      : DEFAULT_SIGNUP_TTL_SECONDS;
+  const context: SignupContext = { token, email, expiresAt: Date.now() + ttl * 1000 };
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.setItem(SIGNUP_KEY, JSON.stringify(context));
+  } catch {
+    // Storage blocked: the token cannot survive a reload, but onboarding still works in this tab.
+    memorySignup = context;
+    return;
+  }
+  memorySignup = context;
 }
 
-export function getSignupContext(): { token: string; email: string } | null {
-  return pendingSignup;
+export function getSignupContext(now: number = Date.now()): SignupContext | null {
+  let context = memorySignup;
+  if (!context) {
+    try {
+      const raw = typeof sessionStorage !== "undefined" ? sessionStorage.getItem(SIGNUP_KEY) : null;
+      const parsed = raw ? (JSON.parse(raw) as Partial<SignupContext>) : null;
+      if (
+        parsed &&
+        typeof parsed.token === "string" &&
+        typeof parsed.email === "string" &&
+        typeof parsed.expiresAt === "number"
+      ) {
+        context = { token: parsed.token, email: parsed.email, expiresAt: parsed.expiresAt };
+      }
+    } catch {
+      context = null;
+    }
+  }
+  if (!context) return null;
+  if (context.expiresAt <= now) {
+    clearSignupContext();
+    return null;
+  }
+  memorySignup = context;
+  return context;
 }
 
 export function clearSignupContext(): void {
-  pendingSignup = null;
+  memorySignup = null;
+  try {
+    if (typeof sessionStorage !== "undefined") sessionStorage.removeItem(SIGNUP_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
 }
 
 let refreshInFlight: Promise<string | null> | null = null;

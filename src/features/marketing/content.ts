@@ -151,5 +151,17 @@ export const CONTACT = {
   company: "Assign Experts Private Limited",
   address: (metaEnv.VITE_COMPANY_ADDRESS ?? "").trim(),
   cin: (metaEnv.VITE_COMPANY_CIN ?? "").trim(),
-  jurisdiction: "Punjab, India",
+  /** PRD §23: "the courts of [city], Punjab". The city comes from config; without it, Punjab alone. */
+  jurisdiction: (metaEnv.VITE_JURISDICTION_CITY ?? "").trim()
+    ? `${(metaEnv.VITE_JURISDICTION_CITY ?? "").trim()}, Punjab, India`
+    : "Punjab, India",
 } as const;
+
+/**
+ * "Assign Experts Private Limited, <address> (CIN: <cin>)", leaving out any part that
+ * is not configured, so legal text never shows an empty "(CIN: )".
+ */
+export function operatorLine(contact: { operator: string; address: string; cin: string } = CONTACT): string {
+  const withAddress = contact.address ? `${contact.operator}, ${contact.address}` : contact.operator;
+  return contact.cin ? `${withAddress} (CIN: ${contact.cin})` : withAddress;
+}

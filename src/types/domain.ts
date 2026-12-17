@@ -14,9 +14,14 @@ export interface DoerGateState {
   trainingDone: boolean;
   stepsDone: number;
   totalSteps: number;
-  /** Identity + skills satisfied, so this doer can accept offers and earn. */
+  /** DO-004 `eligibleForOffers`: verified, active and not removed. */
   unlocked: boolean;
-  /** Optional readiness fields from /doer/readiness. */
+  /** DO-004 `portfolio` item. */
+  portfolioDone?: boolean;
+  /** DO-004 `payout` item. */
+  payoutDone?: boolean;
+  /** DO-004 `verification` item state, e.g. UNVERIFIED, SUBMITTED, REJECTED. */
+  verificationState?: string | null;
   readinessScore?: number;
 }
 
@@ -94,4 +99,7 @@ export interface PortfolioItem {
   url: string | null;
   description?: string | null;
   createdAt: string;
+  /** DO-002 item type: a link, or an uploaded file opened through a signed URL. */
+  type?: "link" | "file";
+  fileName?: string | null;
 }

@@ -1,38 +1,43 @@
-# Dolancer Backend Contract Asks
+# Dolancer: what we need from the backend
 
-This document lists the endpoints and payload changes Dolancer needs from `nitin612/assignX-backend` (`backend-tickets.md`) so live mode runs end to end with zero schema or security mismatches.
+Backend: `nitin612/assignX-backend` at `546768d`. The shapes the app uses come from `documentation/backend-audit/backend-tickets.md`. This file lists only what is still missing, or where a ticket's shape needs a change. Updated 2026-12-17.
 
-## 1. Authentication & Sessions
-- **AUTH-002 (`/auth/request-code`, `/auth/verify-code`, `/auth/signup`):**
-  - Support `surface: "dolancer"` on `request-code` and `verify-code` so cross-surface logins (`CLIENT` / staff attempting Dolancer login) are rejected server-side without revealing roles.
-  - Return `{ verified: true, userExists: false, signupToken, expiresInSeconds }` when an OTP email is new, and implement `POST /api/v1/auth/signup` (`Authorization: Signup <signupToken>`) accepting `{ fullName, phoneE164, whatsappE164, dateOfBirth, country, timezone, termsVersion, privacyVersion, acceptIpAndConfidentiality, referralCode? }`.
-  - Remove public `role` selection from `POST /auth/register` (FND-001).
-- **AUTH-003 (HTTP-only Cookie Sessions):**
-  - Issue `HttpOnly; Secure; SameSite=Lax` cookies on `/auth/verify-code`, `/auth/signup`, and `/auth/refresh` with rotating hashed refresh tokens and `X-CSRF-Token` support, so reloads keep the user signed in without browser token storage (NFR-011).
-- **AUTH-005 / AUTH-006 (2FA & Google OAuth):**
-  - Confirm whether authenticator 2FA and Google OAuth remain in V1 for doers. If kept, support `challengeId` + `code` on `/auth/2fa/validate`, add `POST /api/v1/auth/2fa/disable`, and wire server-side Google OAuth `/auth/google/start` & `/auth/google/callback`.
+## Top priority
 
-## 2. Doer Profile, Onboarding & Availability (`DO-001` – `DO-004`)
-- `GET /api/v1/doer/profile`, `PATCH /api/v1/doer/profile`, `PUT /api/v1/doer/profile/country`, `POST /api/v1/doer/terms/accept`
-- `POST /api/v1/doer/portfolio` (supports JSON `type: "link"` and multipart `type: "file"`), `DELETE /api/v1/doer/portfolio/:id`, `GET /api/v1/doer/portfolio/:id/file` (signed URL)
-- `PUT /api/v1/doer/availability` with `{ availability: "available" | "busy" | "away" }` returning `{ availability, activeProjects, cap: 3, lockedReason }` and `422 AT_CAPACITY` when setting `available` at 3 active projects
-- `GET /api/v1/doer/readiness` (non-blocking: training must never block offer eligibility)
-- `GET /api/v1/config/categories` (`SUB-001` config-driven slugs & sub-categories)
+1. **Remove the seeded fake records (FND-008, NT-001, SUP-001).** `notifications.service.ts` creates demo notifications (a client called "Arjun Mehta", client milestones) for any account with none, and `tickets.service.ts` creates a demo ticket ("Figma Component Tokens...", "E-Commerce Mobile App") for any account with no tickets. Every new doer would see these as real. The app cannot tell them apart, so it does not try to hide them.
 
-## 3. Verification & Payouts (`DO-005`, `DO-006`, `DO-010`)
-- `GET /api/v1/doer/verification`, `POST /api/v1/doer/verification/documents` (`type: "PAN" | "PHOTO_ID"`), `POST /api/v1/doer/verification` (`{ panNumber, panDocumentId, photoIdDocumentId, photoIdType }`)
-- `GET /api/v1/doer/payout-methods`, `POST /api/v1/doer/payout-methods/check`, `POST /api/v1/doer/payout-methods/code` (email OTP), `POST /api/v1/doer/payout-methods`, `POST /api/v1/doer/payout-methods/:id/primary`
-- `GET /api/v1/doer/earnings` (with per-payout `{ grossInrMinor, tdsInrMinor, netInrMinor, status }` and cumulative FY TDS over ₹50,000), `GET /api/v1/doer/earnings/statements/:fy`, `GET /api/v1/doer/earnings/tds-certificates`
+## Sign-in and accounts
 
-## 4. Offers, Open Pool & Work Lifecycle (`DO-007` – `DO-009`, `working_link`)
-- `GET /api/v1/doer/offers` (include `subCategory`, redacted `attachments`, `supervisor: { firstName }`, `offerExpiresAt`, `termsVersion`), `GET /api/v1/doer/offers/:id`, `POST /api/v1/doer/offers/:id/accept`, `POST /api/v1/doer/offers/:id/decline`, `GET /api/v1/doer/offers/:id/attachments/:fileId`
-- `GET /api/v1/doer/pool`, `POST /api/v1/doer/pool/:listingId/claim` (accepting `{ acceptIpAndConfidentiality: true, termsVersion }`)
-- `GET /api/v1/doer/projects`, `GET /api/v1/doer/projects/:projectDoerId`, `POST /api/v1/doer/projects/:projectDoerId/start`, `PUT /api/v1/doer/projects/:projectDoerId/stage-note` (`{ note }`), `POST /api/v1/doer/projects/:projectDoerId/submit`
-- Dedicated workspace link access (`GET /api/v1/doer/projects/:projectDoerId/working-link`) returning `{ workingLink }` solely for the assigned doer's active project (satisfying BR-011 / AC-04 list redaction while allowing §10.5 workspace access).
+2. **AUTH-002:** `surface: "dolancer"` on request-code and verify-code; `signupToken` + `expiresInSeconds` for a new email; `POST /auth/signup` with `Authorization: Signup <token>`. Until then a new email gets "Creating a new account with an email code is not available yet." The app keeps the token in sessionStorage with its expiry so a reload during onboarding works.
+   - **Proposed change to AUTH-002:** record the IP-assignment and confidentiality consent (FR-DO-018) at signup. The planned body has no field for it, so the app does not send `acceptIpAndConfidentiality` (it would be a 400). Either add `acceptIpAndConfidentiality: true` to the body, or state that accepting `termsVersion` records it (the Terms contain the IP and confidentiality clauses). The app calls signup only after the 18+, Terms and Privacy ticks are given.
+3. **AUTH-001:** a field for the captcha token on `POST /auth/request-code` (for example `captchaToken`). `RequestCodeDto` has only `email` and `purpose`, and extra fields are a 400, so the app sends no token and the Turnstile widget is off.
+4. **AUTH-003:** HttpOnly cookie sessions. The refresh token stays in sessionStorage until then.
+5. **AUTH-005:** 2FA is hidden in the live app. `/auth/2fa/validate` needs `{ email, code, tempToken }` and never checks the temp token, and OTP sign-in never asks for the code. Ship the `challengeId` flow and a server-drawn QR, or drop 2FA.
+6. **AX-005:** `verifyCode` refuses any non-ACTIVE user, so a suspended doer never reaches the read-only view the app already has.
 
-## 5. Levels, Referrals, Training, Support & Notifications (`DO-011` – `DO-013`, `SUP-001`, `SUP-002`, `NT-001`)
-- `GET /api/v1/doer/level` (returning `projectsCompleted`, `averageRating`, `level`, `recentRatings`)
-- `GET /api/v1/doer/referrals` (returning `bonusInrMinor` in ₹100–₹200 range)
-- `GET /api/v1/doer/training`, `GET /api/v1/doer/training/:id` (`videoUrl`, `attachments`, `requiredForProjects`, never `correctIndex`), `POST .../grade`, `POST .../complete`
-- `GET/POST /api/v1/tickets`, `GET /api/v1/tickets/:id`, `POST /api/v1/tickets/:id/messages` (accepting `{ category, subject, body, projectId? }`), and `POST /api/v1/public/contact`
-- `GET /api/v1/notifications`, `PUT /api/v1/users/me/notification-preferences`, Socket.IO events `notification:new`, `offer:new`, `offer:withdrawn`, `offer:expired`, `doer-project:updated`
+## Doer endpoints (none exist yet)
+
+The app calls these with the exact ticket shapes:
+
+- **DO-001** `GET/PATCH /doer/profile` (`whatsappE164`, `fields` and `subCategories` as config slugs, `portfolio`), `PUT /doer/profile/country`, `POST /doer/terms/accept`.
+  - The app is India only for now (see `docs/ROUND2-STATUS.md`, Decisions). Please return `COUNTRY_NOT_SUPPORTED` for other countries, as the ticket suggests.
+- **DO-002** `POST /doer/portfolio` (JSON link or multipart file), `DELETE /doer/portfolio/:id`, `GET /doer/portfolio/:id/file` returning `{ url }`.
+- **DO-003** `PUT /doer/availability`.
+- **DO-004** `GET /doer/readiness`.
+- **DO-005** verification; **DO-006** payout methods.
+- **DO-007** offers, including `GET /doer/offers/:id/attachments/:fileId` returning `{ url }`; decline body `{ reason }`.
+- **DO-008** open pool. A 404 is treated as "no pool yet"; other errors are shown.
+- **DO-009** projects, with `workingLink` on the list and detail rows. The app no longer calls a separate `/working-link` endpoint.
+  - **Proposed change to DO-009:** keep `percent` optional on `PUT .../stage-note`. The app sends `{ note }` only, because the doer app no longer shows or sets a percentage (PRD §10.5).
+- **DO-010** earnings with the `fy` object and `method { kind, label }`; statements return `{ url }`; TDS certificates `[{ fy, quarter, available, url }]`.
+- **DO-011** level, **DO-012** referrals (`invitees`), **DO-013** training.
+- **SUB-001** `GET /config/categories`. Until then onboarding uses the app's local list with SUB-001-style slugs (`writing-content`, `logo-design`).
+  - **Proposed change to SUB-001:** accept free-text doer skills, or the app keeps "add your own skill" as a device-only note that offers never use (the app says so).
+
+## Support and notifications
+
+7. **SUP-001:** ticket messages, `reference`, and the `{ category, subject, body }` create body. The app sends today's `CreateTicketDto` (`subject`, `issueType`, `description`, `projectId`, `projectTitle`) and reads `ticket.id` from today's response or `id` from SUP-001's. Replies show "not available yet" on 404. Switch the create body when SUP-001 ships.
+8. **SUP-002:** `POST /public/contact` with `{ brand: "dolancer", name, email, subject, message, projectId, website }`. Until then the form says to email support.
+9. **NT-006:** doer notification preferences. `/users/me/notification-preferences` is `@Roles(CLIENT)`, so doers get 403 and the card says the settings are not available yet. The app sends `{ email, push }`.
+10. **NT-001 / PRJ-011:** socket events `notification:new`, `offer:new`, `offer:withdrawn`, `offer:expired`, `doer-project:updated`. The app polls every 30 s until then. **NT-004** web push is not started.
+11. **CH-004:** `GET /chat/inbox`. Until then the inbox asks each project for its newest message (`limit=1`), one request per project.

@@ -14,6 +14,7 @@ import {
 } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoAuth, loadDemoData } from "@/lib/demo-load";
+import { skillSlug } from "@/features/skills/catalog";
 
 export const TERMS_VERSION = "dolancer-tos-2026-12";
 export const PRIVACY_VERSION = "dolancer-privacy-2026-12";
@@ -27,40 +28,41 @@ export const NON_DOER_ERROR = "This account can't be used on Dolancer.";
  * token verification lands.
  */
 
-export async function sendEmailOtp(
-  email: string,
-  shouldCreateUser: boolean,
-  captchaToken?: string | null,
-): Promise<void> {
-  await api.post(
-    "/auth/request-code",
-    {
-      email,
-      purpose: shouldCreateUser ? "DOLANCER_SIGNUP" : "LOGIN",
-      ...(captchaToken ? { captchaToken } : {}),
-    },
-    { skipAuth: true, skipRefresh: true },
-  );
+/**
+ * `POST /auth/request-code` accepts exactly `{ email, purpose }` today (`RequestCodeDto`).
+ * The backend rejects unknown fields (`forbidNonWhitelisted`), so no captcha token is
+ * sent until AUTH-001 adds a field for it (see docs/BACKEND-ASKS.md).
+ */
+export function requestCodeBody(email: string, shouldCreateUser: boolean): { email: string; purpose: "DOLANCER_SIGNUP" | "LOGIN" } {
+  return { email, purpose: shouldCreateUser ? "DOLANCER_SIGNUP" : "LOGIN" };
 }
 
-interface VerifyCodeResponse {
+export async function sendEmailOtp(email: string, shouldCreateUser: boolean): Promise<void> {
+  await api.post("/auth/request-code", requestCodeBody(email, shouldCreateUser), {
+    skipAuth: true,
+    skipRefresh: true,
+  });
+}
+
+/**
+ * `POST /auth/verify-code` response. Today (backend `auth.service.ts` verifyCode) an
+ * existing user gets `{ verified, userExists: true, user, accessToken, refreshToken }`
+ * and a new email gets `{ verified, userExists: false, email, message }` with no token.
+ * AUTH-002 adds `signupToken` + `expiresInSeconds` for new emails.
+ */
+export interface VerifyCodeResponse {
   verified?: boolean;
   userExists?: boolean;
   signupToken?: string;
+  expiresInSeconds?: number;
   accessToken?: string;
   refreshToken?: string | null;
   user?: AuthUser;
-  requires2FA?: boolean;
-  requiresTwoFactor?: boolean;
-  twoFactorRequired?: boolean;
-  mfaRequired?: boolean;
-  tempToken?: string;
 }
 
-export type VerifyOtpResult =
-  | { status: "authenticated" }
-  | { status: "needs_signup" }
-  | { status: "needs_2fa"; email: string; tempToken: string };
+export type VerifyOtpResult = { status: "authenticated" } | { status: "needs_signup" };
+
+export const SIGNUP_NOT_AVAILABLE = "Creating a new account with an email code is not available yet. Please try again later.";
 
 export async function verifyEmailOtp(
   email: string,
@@ -79,15 +81,10 @@ export async function verifyEmailOtp(
 
   if (res?.verified && res?.userExists === false) {
     if (res.signupToken) {
-      setSignupContext(res.signupToken, email);
+      setSignupContext(res.signupToken, email, res.expiresInSeconds);
       return { status: "needs_signup" };
     }
-    throw new Error("Account creation via email code is not available yet. Please try again later.");
-  }
-
-  const pending2fa = Boolean(res?.requires2FA || res?.requiresTwoFactor || res?.twoFactorRequired || res?.mfaRequired);
-  if (pending2fa && res?.tempToken && !res?.accessToken) {
-    return { status: "needs_2fa", email, tempToken: res.tempToken };
+    throw new Error(SIGNUP_NOT_AVAILABLE);
   }
 
   if (!res?.accessToken) {
@@ -100,13 +97,7 @@ export async function verifyEmailOtp(
     setStoredSession({
       accessToken: res.accessToken,
       refreshToken: res.refreshToken ?? null,
-      user: {
-        id: "pending",
-        email,
-        role: "doer",
-        twoFactorEnabled: pending2fa,
-        mfaVerified: !pending2fa,
-      },
+      user: { id: "pending", email, role: "doer" },
     });
     const me = await api.get<AuthUser>("/auth/me");
     user = me;
@@ -119,14 +110,12 @@ export async function verifyEmailOtp(
   }
 
   clearSignupContext();
+  // Two-factor sign-in is not part of the live flow until AUTH-005 ships a challenge
+  // step, so a live session is never marked as owing a 2FA code.
   setStoredSession({
     accessToken: res.accessToken,
     refreshToken: res.refreshToken ?? null,
-    user: {
-      ...user,
-      twoFactorEnabled: Boolean(user.twoFactorEnabled || pending2fa),
-      mfaVerified: pending2fa ? false : (user.mfaVerified ?? true),
-    },
+    user: { ...user, mfaVerified: true },
   });
   return { status: "authenticated" };
 }
@@ -203,14 +192,57 @@ export async function signOut(): Promise<void> {
   }
 }
 
+/** The DO-001 `GET /doer/profile` fields this file reads. */
 interface DoerProfileDto {
   fullName?: string | null;
-  whatsapp?: string | null;
+  whatsappE164?: string | null;
   country?: string | null;
-  available?: boolean;
+}
+
+/**
+ * `POST /auth/signup` body, exactly as AUTH-002 plans it. `acceptIpAndConfidentiality`
+ * is not in the planned body, so it is not sent (it would be a 400 under
+ * forbidNonWhitelisted). The IP and confidentiality consent is recorded through
+ * `termsVersion`, which names the Terms that contain it (proposed change to AUTH-002
+ * in docs/BACKEND-ASKS.md).
+ */
+export function signupBody(input: {
+  fullName: string;
+  phoneE164: string;
+  whatsappE164?: string | null;
+  dateOfBirth: string;
+  country: string;
+  timezone: string;
+  referralCode?: string | null;
+}): Record<string, string> {
+  return {
+    fullName: input.fullName,
+    phoneE164: input.phoneE164,
+    whatsappE164: input.whatsappE164 || input.phoneE164,
+    dateOfBirth: input.dateOfBirth,
+    country: input.country.toUpperCase(),
+    timezone: input.timezone,
+    termsVersion: TERMS_VERSION,
+    privacyVersion: PRIVACY_VERSION,
+    ...(input.referralCode ? { referralCode: input.referralCode } : {}),
+  };
+}
+
+export interface ConsentState {
+  adult: boolean;
+  terms: boolean;
+  privacy: boolean;
+}
+
+export const CONSENT_REQUIRED =
+  "Confirm that you are 18 or older and accept the Terms and Privacy Policy to finish setting up.";
+
+export function consentGiven(consent: ConsentState | null | undefined): boolean {
+  return Boolean(consent?.adult && consent.terms && consent.privacy);
 }
 
 export async function completeDoerSignup(input: {
+  consent: ConsentState;
   fullName: string;
   phoneE164: string;
   whatsappE164?: string | null;
@@ -218,11 +250,18 @@ export async function completeDoerSignup(input: {
   country: string;
   timezone: string;
   fields: string[];
+  subCategories: string[];
   experienceTier: "NEW" | "INTERMEDIATE" | "EXPERIENCED" | "EXPERT";
   yearsExperience: number;
   portfolioUrl?: string | null;
+  portfolioFile?: File | null;
   referralCode?: string | null;
 }): Promise<void> {
+  // FR-DO-003 / FR-DO-018: nothing is recorded as agreed unless the ticks were given.
+  if (!consentGiven(input.consent)) throw new Error(CONSENT_REQUIRED);
+  if (!input.portfolioUrl && !input.portfolioFile) {
+    throw new Error("Add at least one work sample: a link or a file.");
+  }
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
@@ -230,14 +269,14 @@ export async function completeDoerSignup(input: {
       demo.profile.country = input.country.toUpperCase();
       demo.profile.whatsapp = input.whatsappE164 ?? input.phoneE164;
       for (const skill of demo.skills) {
-        if (input.fields.includes(skill.category)) skill.selected = true;
+        if (input.subCategories.includes(skillSlug(skill.name))) skill.selected = true;
       }
-      if (input.portfolioUrl) {
+      if (input.portfolioUrl || input.portfolioFile) {
         demo.portfolio.unshift({
           id: `port-${Date.now()}`,
-          title: "Primary work sample",
+          title: input.portfolioFile?.name ?? "Work sample",
           category: input.fields[0] ?? "Writing & Content",
-          url: input.portfolioUrl,
+          url: input.portfolioUrl ?? null,
           createdAt: new Date().toISOString(),
         });
       }
@@ -252,18 +291,7 @@ export async function completeDoerSignup(input: {
       user?: AuthUser;
     }>(
       "/auth/signup",
-      {
-        fullName: input.fullName,
-        phoneE164: input.phoneE164,
-        whatsappE164: input.whatsappE164 || input.phoneE164,
-        dateOfBirth: input.dateOfBirth,
-        country: input.country.toUpperCase(),
-        timezone: input.timezone,
-        termsVersion: TERMS_VERSION,
-        privacyVersion: PRIVACY_VERSION,
-        acceptIpAndConfidentiality: true,
-        ...(input.referralCode ? { referralCode: input.referralCode } : {}),
-      },
+      signupBody(input),
       {
         skipAuth: true,
         skipRefresh: true,
@@ -296,22 +324,38 @@ export async function completeDoerSignup(input: {
     });
   }
 
+  // DO-001 PATCH: only the planned fields. Fields and sub-categories are config slugs.
   await api.patch("/doer/profile", {
     fullName: input.fullName,
     whatsappE164: input.whatsappE164 || input.phoneE164,
     timezone: input.timezone,
     fields: input.fields,
+    subCategories: input.subCategories,
     experienceTier: input.experienceTier,
     yearsExperience: input.yearsExperience,
   });
 
+  // DO-002: a link is JSON `{ type: "link", url, title }`; a file is multipart.
   if (input.portfolioUrl) {
-    await api.post("/doer/portfolio", {
-      type: "link",
-      url: input.portfolioUrl,
-      title: "Primary work sample",
-    });
+    await api.post("/doer/portfolio", portfolioLinkBody(input.portfolioUrl, "Work sample"));
   }
+  if (input.portfolioFile) {
+    await api.upload("/doer/portfolio", portfolioFileForm(input.portfolioFile, input.portfolioFile.name));
+  }
+}
+
+/** DO-002 link body. */
+export function portfolioLinkBody(url: string, title: string): { type: "link"; url: string; title: string } {
+  return { type: "link", url, title };
+}
+
+/** DO-002 multipart body for a file item: `type=file`, `file`, `title`. */
+export function portfolioFileForm(file: File, title: string): FormData {
+  const form = new FormData();
+  form.append("type", "file");
+  form.append("file", file);
+  form.append("title", title.slice(0, 120));
+  return form;
 }
 
 /** Country is set once at signup and keeps timezone and tax rules accurate. Payouts are INR only. */
@@ -349,21 +393,43 @@ export async function setMyCountry(code: string): Promise<void> {
   await api.put("/doer/profile/country", { country: code.toUpperCase() });
 }
 
+/** Strip spaces and dashes; a bare 10-digit number is treated as Indian (+91). */
+export function toE164(raw: string): string {
+  const digits = raw.replace(/[^\d+]/g, "");
+  if (digits.startsWith("+")) return digits;
+  if (/^\d{10}$/.test(digits)) return `+91${digits}`;
+  return digits ? `+${digits}` : "";
+}
+
+export const E164_PATTERN = /^\+[1-9]\d{6,14}$/;
+
+/** DO-001 PATCH body for name and WhatsApp: `{ fullName, whatsappE164 }`, E.164 without spaces. */
+export function profileBasicsBody(input: { fullName: string; whatsapp: string | null }): {
+  fullName: string;
+  whatsappE164?: string;
+} {
+  const body: { fullName: string; whatsappE164?: string } = { fullName: input.fullName };
+  if (input.whatsapp && input.whatsapp.trim()) {
+    const e164 = toE164(input.whatsapp);
+    if (!E164_PATTERN.test(e164)) throw new Error("Enter WhatsApp with its country code, for example +919876543210.");
+    body.whatsappE164 = e164;
+  }
+  return body;
+}
+
 export async function updateProfileBasics(input: {
   fullName: string;
   whatsapp: string | null;
 }): Promise<void> {
+  const body = profileBasicsBody(input);
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
-      demo.profile.full_name = input.fullName;
-      demo.profile.whatsapp = input.whatsapp;
+      demo.profile.full_name = body.fullName;
+      demo.profile.whatsapp = body.whatsappE164 ?? null;
     });
   }
-  await api.patch("/doer/profile", {
-    fullName: input.fullName,
-    whatsapp: input.whatsapp,
-  });
+  await api.patch("/doer/profile", body);
 }
 
 /**
@@ -393,12 +459,19 @@ function saveDemoMfa(): void {
   }
 }
 
+/**
+ * Two-factor sign-in is demo only until AUTH-005. The live backend's
+ * `/auth/2fa/validate` needs `{ email, code, tempToken }`, never checks the temp token,
+ * and OTP sign-in never asks for the code, so offering it live would be a false
+ * promise of protection. The profile card and sign-in step are hidden outside demo.
+ */
+export const TWO_FACTOR_AVAILABLE = false;
+export const TWO_FACTOR_UNAVAILABLE = "Two-factor sign-in is not available yet.";
+
 interface TwoFactorSetupResponse {
   secret: string;
-  qrCode?: string;
-  qrCodeDataUrl?: string;
-  uri?: string;
-  otpauthUrl?: string;
+  /** Backend field name (`auth.service.ts` setup2FA). */
+  otpAuthUrl?: string;
 }
 
 /**
@@ -432,10 +505,13 @@ export async function enrollMfaTotp(): Promise<{
     };
   }
 
+  if (!TWO_FACTOR_AVAILABLE) throw new Error(TWO_FACTOR_UNAVAILABLE);
   const res = await api.post<TwoFactorSetupResponse>("/auth/2fa/setup", {});
-  const uri = res.otpauthUrl || res.uri || "";
-  let qr_code = res.qrCodeDataUrl || res.qrCode || "";
-  if (!qr_code && uri) {
+  const uri = res.otpAuthUrl || "";
+  // The QR is drawn here from the otpauth URL. The backend's third-party `qrCodeUrl`
+  // would send the secret to another site, so it is never used.
+  let qr_code = "";
+  if (uri) {
     try {
       qr_code = await QRCode.toDataURL(uri, {
         margin: 1,
@@ -468,11 +544,11 @@ export async function verifyMfaChallenge(factorId: string, code: string): Promis
     return;
   }
 
-  const isLoginChallenge = factorId === "login-challenge";
-  const endpoint = isLoginChallenge ? "/auth/2fa/validate" : "/auth/2fa/enable";
-  const res = await api.post<{ accessToken?: string; refreshToken?: string | null; user?: AuthUser }>(endpoint, {
-    code,
-  });
+  if (!TWO_FACTOR_AVAILABLE || factorId === "login-challenge") throw new Error(TWO_FACTOR_UNAVAILABLE);
+  const res = await api.post<{ accessToken?: string; refreshToken?: string | null; user?: AuthUser }>(
+    "/auth/2fa/enable",
+    { code },
+  );
 
   const current = readStoredSession();
   if (current) {
@@ -496,7 +572,7 @@ export async function unenrollMfa(factorId: string): Promise<void> {
     return;
   }
 
-  throw new Error("Disabling two-factor authentication is not available yet. Contact support for help.");
+  throw new Error(TWO_FACTOR_UNAVAILABLE);
 }
 
 export async function listMfaFactors(): Promise<Array<{ id: string; status: string; factor_type: string }>> {
@@ -504,9 +580,7 @@ export async function listMfaFactors(): Promise<Array<{ id: string; status: stri
     const { demoRespond } = await loadDemoData();
     return demoRespond(() => (demoMfa.factor ? [{ ...demoMfa.factor, factor_type: "totp" }] : []));
   }
-  const me = await api.get<AuthUser>("/auth/me");
-  if (!me?.twoFactorEnabled) return [];
-  return [{ id: "totp", status: "verified", factor_type: "totp" }];
+  return [];
 }
 
 /**
@@ -514,10 +588,6 @@ export async function listMfaFactors(): Promise<Array<{ id: string; status: stri
  */
 export async function pendingMfaFactor(): Promise<string | null> {
   if (isDemo()) return demoMfa.factor?.status === "verified" && !demoMfa.passed ? demoMfa.factor.id : null;
-  const session = readStoredSession();
-  if (!session) return null;
-  if (session.user.twoFactorEnabled && session.user.mfaVerified === false) {
-    return "login-challenge";
-  }
+  // Live: no 2FA step until AUTH-005 (see TWO_FACTOR_AVAILABLE).
   return null;
 }

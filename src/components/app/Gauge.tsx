@@ -12,11 +12,14 @@ export function Gauge({
   value,
   tone = "var(--color-primary)",
   label,
+  figure,
   delay = 0.4,
 }: {
   value: number;
   tone?: string;
   label: string;
+  /** Text for the middle instead of a percentage, e.g. "Stage 2 of 4". */
+  figure?: string;
   delay?: number;
 }) {
   const reduceMotion = useReducedMotion();
@@ -30,7 +33,7 @@ export function Gauge({
   const arc = "M 16 92 A 74 74 0 0 1 164 92";
 
   return (
-    <div className="relative mx-auto w-full max-w-[200px]" role="img" aria-label={`${label}: ${Math.round(clamped)}%`}>
+    <div className="relative mx-auto w-full max-w-[200px]" role="img" aria-label={figure ? `${label}: ${figure}` : `${label}: ${Math.round(clamped)}%`}>
       <svg viewBox="0 0 180 100" className="block w-full overflow-visible" aria-hidden="true">
         <defs>
           <pattern id={hatch} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -52,13 +55,17 @@ export function Gauge({
         ) : null}
       </svg>
       <div className="absolute inset-x-0 bottom-0 text-center">
-        <CountUp
-          value={clamped}
-          format={pct}
-          delay={delay}
-          duration={1.1}
-          className="block text-[28px] font-extrabold leading-none tracking-[-0.03em] tabular-nums"
-        />
+        {figure ? (
+          <span className="block text-[20px] font-extrabold leading-none tracking-[-0.03em]">{figure}</span>
+        ) : (
+          <CountUp
+            value={clamped}
+            format={pct}
+            delay={delay}
+            duration={1.1}
+            className="block text-[28px] font-extrabold leading-none tracking-[-0.03em] tabular-nums"
+          />
+        )}
         <span className="mt-1 block text-[11px] font-semibold text-ink-muted">{label}</span>
       </div>
     </div>

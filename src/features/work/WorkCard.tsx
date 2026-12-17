@@ -7,7 +7,7 @@ import { CategoryTile } from "@/components/app/ui";
 import { cn } from "@/lib/cn";
 import { formatPaise } from "@/lib/paise";
 import { deadlineUrgency, formatDate } from "@/lib/datetime";
-import { statusDisplay } from "@/lib/status";
+import { statusDisplay, workStage } from "@/lib/status";
 import { taskTitle } from "@/lib/task-title";
 import { preloadWorkbench } from "@/lib/preload";
 import { DeadlineCounter } from "@/components/common/DeadlineCounter";
@@ -21,8 +21,8 @@ const URGENCY_TEXT = {
   none: "text-ink-muted",
 } as const;
 
-/** A ring for how far along the work is, with room for "100%" inside it. */
-function Ring({ value, tone }: { value: number; tone: string }) {
+/** A ring for the lifecycle stage, with the stage number inside it. */
+function Ring({ value, tone, figure }: { value: number; tone: string; figure: string }) {
   const reduceMotion = useReducedMotion();
   const radius = 25;
   return (
@@ -44,7 +44,7 @@ function Ring({ value, tone }: { value: number; tone: string }) {
           />
         ) : null}
       </svg>
-      <span className="text-[12px] font-extrabold tabular-nums tracking-[-0.02em]">{value}%</span>
+      <span className="text-[12px] font-extrabold tabular-nums tracking-[-0.02em]">{figure}</span>
     </span>
   );
 }
@@ -55,7 +55,8 @@ export function WorkCard({ project }: { project: DoerProject }) {
   const status = statusDisplay(project.status, project.workingDocUrl, project.doerStatus);
   const closed = project.status === "completed" || project.status === "cancelled";
   const review = project.status === "in_review" || project.status === "delivered";
-  const progress = review || project.status === "completed" ? 100 : Math.max(0, Math.min(100, project.progressPct));
+  const lifecycle = workStage(project);
+  const progress = Math.round((lifecycle.step / lifecycle.total) * 100);
   const urgency = deadlineUrgency(project.deliveryAt);
 
   return (
@@ -84,7 +85,7 @@ export function WorkCard({ project }: { project: DoerProject }) {
 
         <div className="mt-auto flex items-center gap-3 rounded-2xl bg-panel/60 p-2.5">
           {project.status === "cancelled" ? null : (
-            <Ring value={progress} tone={project.status === "completed" ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"} />
+            <Ring value={progress} figure={`${lifecycle.step + 1}/${lifecycle.total + 1}`} tone={project.status === "completed" ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"} />
           )}
           <div className="min-w-0 flex-1">
             {/* Once it is submitted, the deadline is met: a countdown or "Overdue" no longer applies. */}

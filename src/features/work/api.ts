@@ -114,7 +114,8 @@ export function mapProject(row: DoerProjectDto): DoerProject {
     doerStatus,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
-    workingDocUrl: null,
+    // DO-009 returns `workingLink` on the list and detail rows, to the assigned doer only.
+    workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
     stageNote: row.stageNote ?? null,
     progressPct: row.progressPercent ?? row.progressPct ?? 0,
     supervisorId: row.supervisorId ?? null,
@@ -144,11 +145,15 @@ export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> 
 
   const res = await api.get<{ items?: DoerProjectDto[] } | DoerProjectDto[]>(`/doer/projects?bucket=${bucket}`);
   const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  // One bad row must not break the whole list.
   return rows
-    .map((row) => ({
-      ...mapProject(row),
-      workingDocUrl: row.workingLink ?? row.workingDocUrl ?? null,
-    }))
+    .flatMap((row) => {
+      try {
+        return row && typeof row.id === "string" ? [mapProject(row)] : [];
+      } catch {
+        return [];
+      }
+    })
     .filter((project) => !UNPAID_PROJECT_STATUSES.has(project.status) && statuses.includes(project.status))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
@@ -164,17 +169,6 @@ export async function fetchProject(projectId: string): Promise<DoerProject | nul
     if (!row) return null;
     const mapped = mapProject(row);
     if (UNPAID_PROJECT_STATUSES.has(mapped.status)) return null;
-    // Fetch working link exclusively from the dedicated doer-only endpoint (PRD BR-011 / 10.5).
-    if (mapped.status !== "cancelled") {
-      try {
-        const linkRes = await api.get<{ workingLink?: string | null; workingDocUrl?: string | null }>(
-          `/doer/projects/${encodeURIComponent(projectId)}/working-link`,
-        );
-        mapped.workingDocUrl = linkRes?.workingLink ?? linkRes?.workingDocUrl ?? null;
-      } catch {
-        mapped.workingDocUrl = null;
-      }
-    }
     return mapped;
   } catch (cause) {
     if (cause instanceof ApiError && cause.status === 404) return null;
@@ -279,7 +273,6 @@ export async function saveStageNote(
       (project) => (project.status === "in_progress" || project.status === "in_review") && project.doerStatus !== "not_started",
       (project) => {
         project.stageNote = cleaned;
-        project.progressPct = Math.max(project.progressPct || 0, 50);
       },
       REJECTED.progress,
     );

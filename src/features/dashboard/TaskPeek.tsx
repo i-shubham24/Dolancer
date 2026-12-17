@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { StatusBadge } from "@/components/brutal/StatusBadge";
 import { formatPaise } from "@/lib/paise";
 import { relativeDeadline, timeAgo } from "@/lib/datetime";
-import { statusDisplay } from "@/lib/status";
+import { statusDisplay, workStage } from "@/lib/status";
 import { taskTitle } from "@/lib/task-title";
 import { preloadWorkbench } from "@/lib/preload";
 import type { DoerProject } from "@/types/domain";
@@ -112,9 +112,10 @@ function PeekBody({
 
       <motion.div {...item(1)} className="mt-5 rounded-2xl bg-panel/60 px-4 pb-4 pt-5">
         <Gauge
-          value={review ? 100 : project.progressPct}
+          value={Math.round((workStage(project).step / workStage(project).total) * 100)}
           tone={review ? "var(--color-highlight)" : "var(--color-primary)"}
-          label={review ? "Sent for review" : "Done so far"}
+          label={project.stageNote?.trim() || workStage(project).label}
+          figure={`Stage ${workStage(project).step + 1} of ${workStage(project).total + 1}`}
           delay={0.25}
         />
       </motion.div>

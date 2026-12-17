@@ -16,7 +16,7 @@ import { formatDateTime } from "@/lib/datetime";
 import { fyLabel, fyOptions, inFinancialYear } from "@/lib/fy";
 import { taskTitle } from "@/lib/task-title";
 import { toUserError } from "@/lib/user-error";
-import { fetchEarningsStatementCsv, fetchTdsCertificates } from "@/features/earnings/api";
+import { fetchEarningsStatementUrl, fetchTdsCertificates } from "@/features/earnings/api";
 import { useActiveProjects, useEarningsSummary } from "@/features/dashboard/queries";
 import { useProjects } from "@/features/work/queries";
 import { AddMethodDialog } from "./AddMethodDialog";
@@ -242,9 +242,16 @@ export function PayoutsPage() {
     onError: (error: Error) => toast.error(toUserError(error, "Could not change that. Try again.")),
   });
 
+  // Payout rows carry the project id; the workbench route takes this doer's part id.
   const titles = useMemo(() => {
     const map = new Map<string, string>();
-    for (const project of [...(closed.data ?? []), ...(active.data ?? [])]) map.set(project.id, taskTitle(project));
+    for (const project of [...(closed.data ?? []), ...(active.data ?? [])]) map.set(project.projectId, taskTitle(project));
+    for (const payout of payouts.data ?? []) if (payout.projectLabel && !map.has(payout.projectId)) map.set(payout.projectId, payout.projectLabel);
+    return map;
+  }, [closed.data, active.data, payouts.data]);
+  const workIds = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const project of [...(closed.data ?? []), ...(active.data ?? [])]) map.set(project.projectId, project.id);
     return map;
   }, [closed.data, active.data]);
 
@@ -274,17 +281,12 @@ export function PayoutsPage() {
     const selectedFy = fy !== "all" ? fyLabel(Number(fy)) : firstYear !== undefined ? fyLabel(firstYear) : "";
     if (!isDemo() && selectedFy) {
       try {
-        const blob = await fetchEarningsStatementCsv(selectedFy);
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        const isPdf = blob.type === "application/pdf";
-        link.download = `dolancer-statement-fy-${selectedFy}.${isPdf ? "pdf" : "csv"}`;
-        link.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+        // DO-010 returns a signed URL to the PDF statement.
+        const url = await fetchEarningsStatementUrl(selectedFy);
+        window.open(url, "_blank", "noopener,noreferrer");
         return;
       } catch {
-        // Fallback to local itemised CSV if server PDF endpoint is not live yet.
+        toast.message("The official statement is not available yet. Downloading your payout list instead.");
       }
     }
     downloadStatement(visible.length > 0 ? visible : list, titles);
@@ -368,9 +370,10 @@ export function PayoutsPage() {
             {[
               { label: "Available / Released Balance", value: availableBalance, loading: payouts.isLoading || earnings.isLoading },
               { label: "Pending Payout (delivered, awaiting approval)", value: pendingBalance, loading: active.isLoading || earnings.isLoading },
-              { label: "Gross approved earnings", value: earnings.data?.grossPaise ?? 0, loading: earnings.isLoading },
-              { label: "Section 194J tax withheld (10%)", value: earnings.data?.taxWithheldPaise ?? 0, loading: earnings.isLoading, isTax: true },
-              { label: "Net paid to your account", value: earnings.data?.balances?.lifetimePaidInrMinor ?? earnings.data?.netPaise ?? 0, loading: earnings.isLoading, highlight: true },
+              { label: "Gross paid this financial year", value: earnings.data?.grossPaise ?? 0, loading: earnings.isLoading },
+              { label: "Section 194J TDS withheld this financial year", value: earnings.data?.taxWithheldPaise ?? 0, loading: earnings.isLoading, isTax: true },
+              { label: "Net paid this financial year", value: earnings.data?.netPaise ?? 0, loading: earnings.isLoading, highlight: true },
+              { label: "Total paid to date", value: earnings.data?.balances?.lifetimePaidInrMinor ?? 0, loading: earnings.isLoading },
             ].map((row) => (
               <div key={row.label} className={cn("flex items-center justify-between gap-3 border-b border-line-subtle py-2.5 last:border-0", row.highlight && "font-extrabold text-ink")}>
                 <span className={cn("text-[13.5px]", row.highlight ? "font-extrabold text-ink" : "font-semibold text-ink-2")}>{row.label}</span>
@@ -412,9 +415,9 @@ export function PayoutsPage() {
                         FY {cert.fy} {cert.quarter ?? ""}
                       </span>
                     </div>
-                    {cert.downloadUrl ? (
+                    {cert.available && cert.url ? (
                       <a
-                        href={cert.downloadUrl}
+                        href={cert.url}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex min-h-[36px] items-center gap-1 text-xs font-bold text-primary hover:underline"
@@ -485,7 +488,7 @@ export function PayoutsPage() {
                   {shown.map((payout) => (
                     <li key={payout.id}>
                       <Link
-                        to={`/work/${payout.projectId}`}
+                        to={workIds.has(payout.projectId) ? `/work/${workIds.get(payout.projectId)}` : "/work"}
                         className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-2xl bg-panel/60 px-4 py-3 transition-colors hover:bg-panel focus-visible:outline-2 focus-visible:outline-primary"
                       >
                         <span className="min-w-0">

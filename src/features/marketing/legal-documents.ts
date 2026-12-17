@@ -1,4 +1,4 @@
-import { CONTACT } from "./content";
+import { CONTACT, operatorLine } from "./content";
 import { LEGAL_PAGES, isLegalKind, type LegalKind } from "./legal-pages";
 
 export { LEGAL_PAGES, isLegalKind, type LegalKind };
@@ -15,7 +15,9 @@ const VERSION = "dolancer-tos-2026-12";
 const EFFECTIVE_AT = "2026-12-15T00:00:00.000Z";
 const PRIVACY_VERSION = "dolancer-privacy-2026-12";
 const PRIVACY_EFFECTIVE_AT = "2026-12-15T00:00:00.000Z";
-const OPERATOR = `${CONTACT.operator}, ${CONTACT.address}`;
+const OPERATOR = operatorLine();
+/** A sentence only when the WhatsApp number is configured; never "WhatsApp: ." */
+const WHATSAPP_SENTENCE = CONTACT.whatsapp ? ` WhatsApp: ${CONTACT.whatsapp}.` : "";
 
 const TERMS = `# In short
 
@@ -30,7 +32,7 @@ The sections below are the full terms.
 
 # 1. Who we are and what these terms cover
 
-Dolancer (${CONTACT.brand}) is operated by ${OPERATOR} (CIN: ${CONTACT.cin}). By creating a Dolancer account you agree to these Terms of Service and to our Privacy Policy, Allowed Work rules, Payouts and Tax policy and Grievances process.
+Dolancer (${CONTACT.brand}) is operated by ${OPERATOR}. By creating a Dolancer account you agree to these Terms of Service and to our Privacy Policy, Allowed Work rules, Payouts and Tax policy and Grievances process.
 
 # 2. How Dolancer works
 
@@ -136,7 +138,7 @@ We operate Dolancer with reasonable skill and care. To the extent permitted by l
 
 # 18. Governing law and contact
 
-These terms are governed by the laws of India, and the courts of ${CONTACT.jurisdiction} have jurisdiction. Support: ${CONTACT.email} (${CONTACT.hours}). WhatsApp: ${CONTACT.whatsapp}. Grievances: ${CONTACT.grievanceEmail}.`;
+These terms are governed by the laws of India, and the courts of ${CONTACT.jurisdiction} have jurisdiction. Support: ${CONTACT.email} (${CONTACT.hours}).${WHATSAPP_SENTENCE} Grievances: ${CONTACT.grievanceEmail}.`;
 
 const PRIVACY = `# In short
 
@@ -150,7 +152,7 @@ The sections below are the full policy.
 
 # 1. Who is responsible
 
-Dolancer is operated by ${OPERATOR} (CIN: ${CONTACT.cin}), which acts as Data Fiduciary for personal data collected on Dolancer. Privacy contact: ${CONTACT.email}. Grievance officer: ${CONTACT.grievanceEmail}.
+Dolancer is operated by ${OPERATOR}, which acts as Data Fiduciary for personal data collected on Dolancer. Privacy contact: ${CONTACT.email}. Grievance officer: ${CONTACT.grievanceEmail}.
 
 # 2. What we collect
 
@@ -304,7 +306,7 @@ The sections below are the full process.
 
 # 1. Step one: support
 
-Raise a ticket inside Dolancer or write to ${CONTACT.email} with your account email, project reference (if any) and what happened. WhatsApp urgent contact: ${CONTACT.whatsapp}.
+Raise a ticket inside Dolancer or write to ${CONTACT.email} with your account email, project reference (if any) and what happened.${CONTACT.whatsapp ? ` WhatsApp urgent contact: ${CONTACT.whatsapp}.` : ""}
 
 # 2. Step two: grievance officer
 

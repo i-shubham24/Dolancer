@@ -262,3 +262,28 @@ export function areaLook(name: string): Omit<SkillArea, "name" | "skills"> {
 export function skillId(name: string): string {
   return `skill-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")}`;
 }
+
+/**
+ * Category slugs as SUB-001 plans them (`GET /config/categories`), used for the doer
+ * profile `fields` (DO-001). Until SUB-001 ships, this list is the local fallback.
+ */
+export const AREA_SLUGS: Record<string, string> = {
+  "Writing & Content": "writing-content",
+  Marketing: "marketing",
+  Design: "design",
+  "Research & Business": "research-business",
+  "Creative & Media": "creative-media",
+  "IT & Software": "it-software",
+  "AI Agents & Automations": "ai-automation",
+  "Something Else": "something-else",
+};
+
+/** The config slug for an area name; unknown names are slugged the same way. */
+export function areaSlug(name: string): string {
+  return AREA_SLUGS[name] ?? skillSlug(name);
+}
+
+/** A sub-category slug from its name, the same shape SUB-001 uses (`blog-article`). */
+export function skillSlug(name: string): string {
+  return name.toLowerCase().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+}

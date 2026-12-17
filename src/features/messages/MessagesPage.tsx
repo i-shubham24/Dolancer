@@ -118,9 +118,9 @@ function ThreadHeader({ thread }: { thread: InboxThread }) {
           Supervisor · {thread.kind === "invite" ? "New work for you" : status?.label ?? "Task"}
         </p>
       </div>
-      {thread.kind === "project" && thread.projectId ? (
+      {thread.kind === "project" && thread.workId ? (
         <Button asChild variant="outline" size="sm" className="shrink-0">
-          <Link to={`/work/${thread.projectId}`}>
+          <Link to={`/work/${thread.workId}`}>
             <span className="hidden sm:inline">Open task</span>
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>

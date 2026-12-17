@@ -1,14 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { isDemo } from "@/lib/demo-mode";
-import { track } from "@/lib/analytics";
+import { payoutBandFromPaise, track, trackNew } from "@/lib/analytics";
 import { qk } from "@/lib/query-keys";
 import { fetchPool, claimProject, declineOffer, type PoolSort } from "./api";
 
 export function usePool(sort: PoolSort) {
   return useQuery({
     queryKey: [...qk.pool.list(), sort],
-    queryFn: () => fetchPool({ sort }),
+    queryFn: async () => {
+      const page = await fetchPool({ sort });
+      // `offer_received` once per offer this device has not seen before.
+      const byId = new Map(page.items.map((offer) => [offer.offerId ?? offer.id, offer]));
+      trackNew("offers", [...byId.keys()], (id) => {
+        const offer = byId.get(id);
+        if (offer) {
+          track("offer_received", {
+            category: offer.category,
+            payout_band: payoutBandFromPaise(offer.payoutPaise),
+          });
+        }
+      });
+      return page;
+    },
     // Polling fallback until live offer:new / offer:withdrawn / offer:expired socket events land.
     refetchInterval: isDemo() ? false : 30_000,
   });
@@ -26,12 +40,15 @@ export function useClaimProject() {
 
   return useMutation({
     mutationFn: claimProject,
-    onSuccess: (result) => {
+    onSuccess: (result, target) => {
       if (!result.ok) {
         // A rejection is a legitimate outcome, not a failure. The offer is no longer available.
         toast.warning(result.message);
       } else {
-        track("offer_accepted", { minutes_to_accept: 0 });
+        const offeredAt =
+          typeof target !== "string" && "createdAt" in target && typeof target.createdAt === "string" ? target.createdAt : null;
+        const minutes = offeredAt ? Math.round((Date.now() - Date.parse(offeredAt)) / 60_000) : NaN;
+        track("offer_accepted", Number.isFinite(minutes) && minutes >= 0 ? { minutes_to_accept: minutes } : {});
         toast.success("Accepted. It is in your work now.");
       }
       void queryClient.invalidateQueries({ queryKey: qk.pool.all() });

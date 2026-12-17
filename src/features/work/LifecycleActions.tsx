@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Gauge } from "@/components/app/Gauge";
 import { CARD, cardMotion } from "@/components/app/card-styles";
 import { cn } from "@/lib/cn";
-import { workbenchGates } from "@/lib/status";
+import { workbenchGates, workStage } from "@/lib/status";
 import type { DoerProject } from "@/types/domain";
 import { useAuth } from "@/providers/AuthProvider";
 import { useSaveStageNote, useStartWork, useSubmitForReview } from "./queries";
@@ -32,15 +32,8 @@ export function ProgressCard({ project }: { project: DoerProject }) {
   const trimmed = note.trim();
   const savedNote = (project.stageNote ?? "").trim();
   const dirty = trimmed !== savedNote && trimmed.length > 0;
-  const gaugeValue = approved
-    ? 100
-    : review
-      ? 85
-      : project.status === "in_progress"
-        ? savedNote
-          ? 50
-          : 25
-        : 0;
+  const lifecycle = workStage(project);
+  const gaugeValue = Math.round((lifecycle.step / lifecycle.total) * 100);
 
   useEffect(() => {
     setNote(project.stageNote ?? "");
@@ -61,6 +54,7 @@ export function ProgressCard({ project }: { project: DoerProject }) {
         value={gaugeValue}
         tone={approved ? "var(--color-success-dot)" : review ? "var(--color-highlight)" : "var(--color-primary)"}
         label={approved ? "Approved" : review ? "Sent for review" : isRevision ? "Revision in progress" : project.status === "in_progress" ? "In progress" : "Ready to start"}
+        figure={`Stage ${lifecycle.step + 1} of ${lifecycle.total + 1}`}
         delay={0.35}
       />
 
