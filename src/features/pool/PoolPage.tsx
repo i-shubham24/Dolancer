@@ -42,7 +42,7 @@ export function PoolPage() {
   const { available, activeCount } = useAvailability();
 
   const state = availabilityState({ activeCount, available });
-  const paused = state === "busy" || state === "away";
+  const paused = state === "paused";
   const unverified = gate.data ? !gate.data.unlocked : false;
   const offers = pool.data?.items ?? [];
 

@@ -30,7 +30,7 @@ export interface SetupStep {
   action: string;
   icon: LucideIcon;
   state: StepState;
-  /** Non-blocking readiness item (training never locks offer eligibility). */
+  /** A step that is nice to have and never holds the setup back. */
   optional?: boolean;
   /** Set when our team turned the last attempt down and the step has to be done again. */
   problem?: string;
@@ -38,8 +38,9 @@ export interface SetupStep {
 
 /**
  * Onboarding setup steps:
- * - Guidelines -> PAN & Bank Verification -> Skills -> Training (readiness indicator).
- * Training is non-blocking per PRD FR-DO-007 and never locks /pool or offers.
+ * 1. Guidelines. 2. ID, PAN and payout, checked in the background. 3. Mandatory
+ * training. 4. Skills. No step locks another: while the ID is being checked the doer
+ * carries on with training, skills and the rest of the app.
  */
 export function useSetupSteps() {
   const gate = useGateState();
@@ -67,12 +68,12 @@ export function useSetupSteps() {
     },
     {
       id: "verify",
-      title: kycSubmitted ? "Verification being checked" : "Verify ID, PAN and payout",
+      title: kycSubmitted ? "Under verification, 24 to 48 hours" : "Verify ID, PAN and payout",
       short: "verify your identity and payout details",
-      detail: kycSubmitted ? "We will tell you as soon as it is done." : "So offers can reach you and payouts can clear.",
+      detail: kycSubmitted ? "We check it in the background. Carry on with the next steps." : "So offers can reach you and payouts can clear.",
       about: kycRejected
         ? "Please upload clear scans again. Your payout account must be in the same name as your profile and PAN."
-        : "Required before your first offer and payout. Raw ID files are deleted within 30 days of verification.",
+        : "Required before your first offer and payout. We check it in the background, so you can carry on with training meanwhile. Raw ID files are deleted within 30 days of verification.",
       needs: ["A government photo ID (Aadhaar, passport, driving licence or voter ID)", "Your PAN card number and scan", "Your Indian bank account or UPI ID"],
       time: "About 5 minutes",
       href: "/verification",
@@ -81,6 +82,20 @@ export function useSetupSteps() {
       done: Boolean(gate.data?.kycDone),
       waiting: kycSubmitted,
       problem: kycRejected ? "Your last details were not approved." : undefined,
+    },
+    {
+      id: "training",
+      title: "Complete the training",
+      short: "complete the training",
+      detail: required.length > 0 ? `${lessonsDone} of ${required.length} short modules done.` : "A few short modules.",
+      about:
+        "Short modules on how a task goes here, from the offer to getting paid. This step is required. Once it is done, your ID goes under verification and a supervisor calls you.",
+      time: "About 20 minutes",
+      href: "/training",
+      action: lessonsDone > 0 ? "Continue" : "Start",
+      icon: GraduationCap,
+      // Either the readiness check says so, or every required module is done here.
+      done: Boolean(gate.data?.trainingDone) || (lessons.isSuccess && lessonsDone === required.length),
     },
     {
       id: "skills",
@@ -94,24 +109,12 @@ export function useSetupSteps() {
       icon: PencilRuler,
       done: Boolean(gate.data?.skillsDone),
     },
-    {
-      id: "training",
-      title: "Boost readiness score (training)",
-      short: "complete the readiness modules",
-      detail: required.length > 0 ? `${lessonsDone} of ${required.length} short modules done.` : "A few short modules.",
-      about: "Optional readiness modules on how a task goes here, from the offer to getting paid. Does not block offers.",
-      href: "/training",
-      action: lessonsDone > 0 ? "Continue" : "Start",
-      icon: GraduationCap,
-      optional: true,
-      done: Boolean(gate.data?.trainingDone),
-    },
   ];
 
   let blocked = false;
   const steps: SetupStep[] = raw.map(({ done, waiting, ...step }) => {
     let state: StepState;
-    if (step.optional || step.id === "skills" || step.id === "verify") {
+    if (step.optional || step.id === "skills" || step.id === "verify" || step.id === "training") {
       state = done ? "done" : waiting ? "waiting" : "current";
     } else if (blocked) {
       state = "locked";
@@ -134,22 +137,28 @@ export function useSetupSteps() {
     total: steps.length,
     allDone: requiredDone,
     next: requiredSteps.find((step) => step.state === "current") ?? steps.find((step) => step.state === "current") ?? null,
+    /** The ID was sent and is still being checked. Nothing to do for it meanwhile. */
+    underVerification: kycSubmitted,
     waiting: steps.filter((step) => step.state === "waiting"),
     loading: gate.isLoading || kyc.isLoading || lessons.isLoading,
     error: gate.isError || kyc.isError || lessons.isError,
   };
 }
 
+/** Shown once the mandatory training is done while the ID is still being checked. */
+export const UNDER_VERIFICATION_MESSAGE =
+  "Your ID is now under verification. This usually takes 24 to 48 hours. Meanwhile, one of our supervisors will call you to confirm you have completed the training.";
+
 export type DoerStage = "setup" | "review" | "approved" | "working";
 
 /**
- * Per PRD §10.3 & §10.4, unverified doers keep full dashboard, skills, verification,
- * payouts and profile access; only receiving/accepting offers awaits verification.
+ * Doers who are not verified yet keep the dashboard, training, skills, verification,
+ * payouts and profile. Only receiving and accepting offers waits for setup and verification.
  */
 const STEP_PAGES: { to: string; label: string; step: string }[] = [];
 
 export const LOCKED_PAGES: { to: string; label: string; opensAt: DoerStage; when: string }[] = [
-  { to: "/pool", label: "Assigned offers", opensAt: "approved", when: "Opens when verification is approved" },
+  { to: "/pool", label: "Assigned offers", opensAt: "approved", when: "Opens when your setup is done and your ID is verified" },
 ];
 
 const ORDER: DoerStage[] = ["setup", "review", "approved", "working"];
@@ -165,7 +174,8 @@ export function useDoerStage() {
   let stage: DoerStage;
   if (failed || (hasTask && (setup.allDone || !isDemo()))) stage = "working";
   else if (setup.allDone) stage = "approved";
-  else if (setup.waiting.length > 0) stage = "review";
+  // Review only when the doer has nothing left to do and is waiting on our team.
+  else if (setup.waiting.length > 0 && !setup.next) stage = "review";
   else stage = "setup";
 
   const matches = (path: string, to: string) => {

@@ -179,10 +179,11 @@ export async function gradeLesson(
 /** Mark module complete (`POST /api/v1/doer/training/:id/complete`). */
 export async function markComplete(lessonId: string): Promise<void> {
   if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
+    const { demo, demoApproveKycSoon, demoRespond } = await loadDemoData();
     return demoRespond(() => {
       const lesson = demo.lessons.find((entry) => entry.id === lessonId);
       if (lesson) lesson.completed = true;
+      demoApproveKycSoon();
       track("training_completed", { module_id: lessonId });
     });
   }

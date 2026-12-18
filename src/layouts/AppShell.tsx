@@ -18,6 +18,7 @@ import {
   ChevronRight,
   ChevronDown,
   Lock,
+  BadgeCheck,
 } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion, type Variants } from "framer-motion";
 import { cn } from "@/lib/cn";
@@ -25,7 +26,7 @@ import { preloadRoute } from "@/lib/preload";
 import { CommandMenu } from "@/components/CommandMenu";
 import { useAuth } from "@/providers/AuthProvider";
 import { signOut } from "@/features/auth/api";
-import { useAvailabilityAutopilot, useProfile } from "@/features/dashboard/queries";
+import { useAvailabilityAutopilot, useGateState, useProfile } from "@/features/dashboard/queries";
 import { AvailabilityToggle } from "@/features/dashboard/AvailabilityToggle";
 import { useNotifications } from "@/features/notifications/api";
 import { useReminderAlerts } from "@/features/calendar/useReminderAlerts";
@@ -142,6 +143,9 @@ function SidebarContent({
   const profile = useProfile();
   const unread = useUnreadCount();
   const unreadChats = useUnreadChats();
+  const gate = useGateState();
+  // Unknown until the readiness check answers: then the avatar shows neither mark.
+  const verified = gate.data ? gate.data.kycDone : null;
   const { isLocked, isLockable, lockFor, loading: stageLoading } = useDoerStage();
   // Until the stage is known, pages that might be locked are left out, so the menu
   // does not show them and then fold them away.
@@ -265,7 +269,7 @@ function SidebarContent({
 
       {/* Fixed bottom profile box */}
       <div className="shrink-0 pt-3 border-t border-line-subtle/60 mt-1">
-        <ProfileMenu name={name} initial={initial} unread={unread} collapsed={collapsed} onNavigate={onNavigate} />
+        <ProfileMenu name={name} initial={initial} unread={unread} verified={verified} collapsed={collapsed} onNavigate={onNavigate} />
       </div>
     </div>
   );
@@ -344,26 +348,35 @@ function LockedPages({
 
 /**
  * The account card at the foot of the sidebar: it opens the profile, where Earnings,
- * Alerts, Refer and Support live as shortcuts. A dot on the avatar says there are
- * unread alerts.
+ * Alerts, Refer and Support live as shortcuts. Once the doer is verified the avatar
+ * carries a blue verified tick; until then a red dot says there is something to do.
  */
 function ProfileMenu({
   name,
   initial,
   unread,
+  verified,
   collapsed,
   onNavigate,
 }: {
   name: string;
   initial: string;
   unread: number;
+  /** null while the readiness check is loading. */
+  verified: boolean | null;
   collapsed?: boolean;
   onNavigate?: () => void;
 }) {
   const avatar = (
     <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--dl-card-yellow)] text-sm font-extrabold text-ink">
       {initial}
-      {unread > 0 ? <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-danger-dot ring-2 ring-white" aria-hidden="true" /> : null}
+      {verified === true ? (
+        <span className="absolute -bottom-1 -right-1 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-white ring-2 ring-white">
+          <BadgeCheck className="h-[18px] w-[18px] fill-primary text-white" strokeWidth={2.25} aria-hidden="true" />
+        </span>
+      ) : verified === false ? (
+        <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-danger-dot ring-2 ring-white" aria-hidden="true" />
+      ) : null}
     </span>
   );
 
@@ -379,13 +392,16 @@ function ProfileMenu({
         onClick={onNavigate}
         onMouseEnter={() => preloadRoute("/profile")}
         title={collapsed ? "Your profile" : undefined}
-        aria-label={`${name}, open your profile${unread > 0 ? `, ${unread} unread alerts` : ""}`}
+        aria-label={`${name}${verified === true ? ", Verified" : verified === false ? ", not verified yet" : ""}, open your profile${unread > 0 ? `, ${unread} unread alerts` : ""}`}
         className="flex items-center gap-2.5 rounded-xl focus-visible:outline-2 focus-visible:outline-primary"
       >
         {avatar}
         {!collapsed ? (
           <span className="min-w-0 flex-1 whitespace-nowrap">
-            <span className="block truncate text-sm font-extrabold tracking-[-0.01em] text-ink">{name}</span>
+            <span className="block truncate text-sm font-extrabold tracking-[-0.01em] text-ink">
+              {name}
+              {verified === true ? <span className="sr-only"> Verified</span> : null}
+            </span>
             <span className="block truncate text-xs font-semibold text-ink-muted">View profile</span>
           </span>
         ) : null}

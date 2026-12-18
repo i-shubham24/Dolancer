@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
-import { AlertTriangle, ArrowRight, GraduationCap } from "lucide-react";
+import { AlertTriangle, ArrowRight, Clock, GraduationCap } from "lucide-react";
 import { Skeleton, LoadingAnnounce } from "@/components/brutal/Skeleton";
 import { Button } from "@/components/ui/button";
 import { CARD, cardMotion, gridMotion } from "@/components/app/card-styles";
@@ -13,6 +13,8 @@ import { qk } from "@/lib/query-keys";
 import { useProjects } from "@/features/work/queries";
 import { useActiveProjects } from "@/features/dashboard/queries";
 import { fetchSkills } from "@/features/skills/api";
+import { fetchKycStatus } from "@/features/verification/api";
+import { UNDER_VERIFICATION_MESSAGE } from "@/features/home/steps";
 import { fetchLessons, type Lesson } from "./api";
 import { CourseCard, CourseRow } from "./CourseCard";
 
@@ -65,6 +67,7 @@ interface Row {
 export function TrainingPage() {
   const lessons = useQuery({ queryKey: qk.training.lessons(), queryFn: fetchLessons });
   const skills = useQuery({ queryKey: qk.skills.catalogue(), queryFn: fetchSkills });
+  const kyc = useQuery({ queryKey: qk.kyc(), queryFn: fetchKycStatus });
   const active = useActiveProjects();
   const closed = useProjects("closed");
   const reduceMotion = useReducedMotion();
@@ -145,11 +148,15 @@ export function TrainingPage() {
           >
             <ProgressRing done={done} total={required.length} />
             <div className="min-w-0 flex-1">
-              <p className="text-[13px] font-bold text-white/80">Readiness score</p>
+              <p className="text-[13px] font-bold text-white/80">Mandatory training</p>
               <h2 className="mt-0.5 text-xl font-extrabold tracking-[-0.03em]">
-                {allDone ? "All readiness modules done" : `${required.length - done} of ${required.length} left`}
+                {allDone ? "Training done" : `${required.length - done} of ${required.length} left`}
               </h2>
-              <p className="mt-1 text-sm text-white/85">{allDone ? "Pick a free course below to sharpen your skills." : "Finish these short modules to boost your readiness score. Does not block offers."}</p>
+              <p className="mt-1 text-sm text-white/85">
+                {allDone
+                  ? "Pick a free course below to sharpen your skills."
+                  : "Step 3 of your setup. Finish these short modules before your first offer."}
+              </p>
             </div>
             {next ? (
               <Button asChild variant="outline" className="w-full shrink-0 border-white/0 bg-white text-primary hover:bg-white/90 sm:w-auto">
@@ -160,6 +167,32 @@ export function TrainingPage() {
               </Button>
             ) : null}
           </motion.section>
+
+          {allDone && kyc.data === "submitted" ? (
+            <motion.section
+              variants={cardMotion}
+              role="status"
+              className={cn(CARD, "flex-row items-start gap-4 bg-warning-bg/60 p-5")}
+            >
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[14px] bg-white text-warning-ink" aria-hidden="true">
+                <Clock className="h-5 w-5" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[15px] font-extrabold">Under verification, 24 to 48 hours</span>
+                <span className="mt-1 block text-[13.5px] font-medium leading-relaxed text-ink-2">{UNDER_VERIFICATION_MESSAGE}</span>
+              </span>
+            </motion.section>
+          ) : allDone && (kyc.data === "pending" || kyc.data === "rejected") ? (
+            <motion.section variants={cardMotion} className={cn(CARD, "flex-row flex-wrap items-center gap-4 p-5 sm:flex-nowrap")}>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[15px] font-extrabold">Training done</span>
+                <span className="mt-1 block text-[13.5px] font-medium text-ink-2">Send your ID, PAN and payout details so we can verify you.</span>
+              </span>
+              <Button asChild size="sm">
+                <Link to="/verification">Verify now</Link>
+              </Button>
+            </motion.section>
+          ) : null}
 
           {required.length > 0 ? (
             <CourseRow title="Start here" sub="The basics of how work runs on Dolancer.">

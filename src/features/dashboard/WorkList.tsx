@@ -34,6 +34,7 @@ export function WorkList({
   onRetry,
   onOpen,
   unlocked,
+  underVerification = false,
 }: {
   projects: DoerProject[];
   loading: boolean;
@@ -42,6 +43,8 @@ export function WorkList({
   /** Opens the quick-look drawer for a task. */
   onOpen: (project: DoerProject) => void;
   unlocked: boolean;
+  /** The ID was sent and is checked in the background. */
+  underVerification?: boolean;
 }) {
   const reduceMotion = useReducedMotion();
   const [filter, setFilter] = useState<Filter>("all");
@@ -167,11 +170,13 @@ export function WorkList({
                     <span className="block text-[11.5px] font-semibold text-ink-muted">
                       {unlocked
                         ? "Pick an offer from the pool to get started."
-                        : "Finish verification to start getting offers."}
+                        : underVerification
+                          ? "Under verification, 24 to 48 hours."
+                          : "Finish verification to start getting offers."}
                     </span>
                   </span>
                   <MoreLink to={unlocked ? "/pool" : "/verification"} className="hidden sm:inline-flex">
-                    {unlocked ? "See offers" : "Get verified"}
+                    {unlocked ? "See offers" : underVerification ? "See status" : "Get verified"}
                   </MoreLink>
                 </div>
               </motion.li>

@@ -39,7 +39,7 @@ import { mapLevel, mapPortfolio } from "@/features/profile/api";
 import { mapNotificationPreferences } from "@/features/notifications/api";
 
 /*
- * Chat fixtures follow the backend serializer at assignX-backend 546768d
+ * Chat fixtures follow the backend serializer at 546768d
  * (`src/modules/chat/chat.serializer.ts` SerializedMessage): `sender { role, label,
  * isOwn, doerCode? }` with role `coordinator | expert | client | system`, the label
  * "Supervisor" for the coordinator on the internal channel, `status` `sending | sent |

@@ -105,7 +105,8 @@ export function useAvailability() {
       mutation.mutate(next);
     },
     setAvailable: (next: boolean) => {
-      const target: DoerAvailability = next ? "available" : "busy";
+      // On is "available"; off is "away", which pauses all new offers until switched back.
+      const target: DoerAvailability = next ? "available" : "away";
       if (target === "available" && atCap) return;
       writeAutoOff(false);
       mutation.mutate(target);
@@ -159,14 +160,15 @@ export function useAvailabilityAutopilot() {
     busy.current = true;
     useAvailabilityStore.getState().setAvailable(next);
     writeAutoOff(!next);
-    setAvailability(next)
+    // The cap pauses offers as "busy"; a doer switching off by hand sends "away".
+    setAvailability(next ? "available" : "busy")
       .then(() => {
         push(
           next
             ? { kind: "availability", title: "You are available again", body: "New offers can now reach you.", href: "/pool" }
             : {
                 kind: "availability",
-                title: "Set to Not available",
+                title: "Set to Paused",
                 body: "Availability is paused. New offers won't be sent until you resume.",
                 href: "/work",
               },

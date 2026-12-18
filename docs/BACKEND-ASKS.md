@@ -1,6 +1,6 @@
 # Dolancer: what we need from the backend
 
-Backend: `nitin612/assignX-backend` at `546768d`. The shapes the app uses come from `documentation/backend-audit/backend-tickets.md`. This file lists only what is still missing, or where a ticket's shape needs a change. Updated 2026-12-17.
+Backend: the platform backend repository at `546768d`. The shapes the app uses come from `documentation/backend-audit/backend-tickets.md`. This file lists only what is still missing, or where a ticket's shape needs a change. Updated 2026-12-17.
 
 ## Top priority
 

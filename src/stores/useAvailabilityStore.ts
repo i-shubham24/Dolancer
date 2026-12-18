@@ -21,7 +21,7 @@ export const useAvailabilityStore = create<AvailabilityState>((set) => ({
   activeCount: 0,
   hydrated: false,
   setStatus: (status) => set({ status, available: status === "available" }),
-  setAvailable: (available) => set({ available, status: available ? "available" : "busy" }),
+  setAvailable: (available) => set({ available, status: available ? "available" : "away" }),
   setActiveCount: (activeCount) => set({ activeCount }),
   hydrate: ({ status, available, activeCount }) =>
     set({
@@ -36,16 +36,17 @@ export function isAtCap(activeCount?: number): boolean {
   return (activeCount ?? 0) >= MAX_ACTIVE_PROJECTS;
 }
 
-export type AvailabilityState_ = "available" | "busy" | "away";
+/** What the switch shows: on (Available) or off (Paused). The API keeps its own words. */
+export type AvailabilityState_ = "available" | "paused";
 
 export function availabilityState(input: {
   activeCount: number;
   available: boolean;
   status?: DoerAvailability;
 }): AvailabilityState_ {
-  if (isAtCap(input.activeCount)) return "busy";
-  if (input.status) return input.status;
-  return input.available ? "available" : "busy";
+  if (isAtCap(input.activeCount)) return "paused";
+  if (input.status) return input.status === "available" ? "available" : "paused";
+  return input.available ? "available" : "paused";
 }
 
 export const AVAILABILITY_COPY: Record<
@@ -54,17 +55,12 @@ export const AVAILABILITY_COPY: Record<
 > = {
   available: {
     label: "Available",
-    detail: "Visible in supervisor search and open to new offers.",
+    detail: "Offers that match your skills reach you.",
     canToggle: true,
   },
-  busy: {
-    label: "Busy",
-    detail: "Hidden from default search; finishes active tasks or waits on explicit offers.",
-    canToggle: true,
-  },
-  away: {
-    label: "Away",
-    detail: "Paused from all offers until you switch back.",
+  paused: {
+    label: "Paused",
+    detail: "You turned new offers off. Work you already hold carries on as normal.",
     canToggle: true,
   },
 };

@@ -22,10 +22,19 @@ import { cn } from "@/lib/cn";
 import { useAuth } from "@/providers/AuthProvider";
 import { useProfile } from "@/features/dashboard/queries";
 import { formatDayLong } from "@/features/calendar/dates";
-import type { DoerStage, SetupStep } from "./steps";
+import { UNDER_VERIFICATION_MESSAGE, type DoerStage, type SetupStep } from "./steps";
 import { TaskDemo } from "./TaskDemo";
 
-type Setup = { steps: SetupStep[]; doneCount: number; total: number; next: SetupStep | null; waiting: SetupStep[]; loading: boolean; error: boolean };
+type Setup = {
+  steps: SetupStep[];
+  doneCount: number;
+  total: number;
+  next: SetupStep | null;
+  waiting: SetupStep[];
+  underVerification: boolean;
+  loading: boolean;
+  error: boolean;
+};
 
 const ABOUT = [
   { icon: BadgeIndianRupee, title: "Fixed pay", line: "You see the pay before you accept." },
@@ -118,7 +127,7 @@ function StepRail({ setup }: { setup: Setup }) {
     <motion.section variants={cardMotion} className={cn(CARD, "gap-4 p-5")} aria-labelledby="setup-rail">
       <div>
         <h2 id="setup-rail" className="text-[16px] font-extrabold tracking-[-0.02em]">
-          Your setup
+          Your first gig
         </h2>
         <p className="text-xs font-semibold text-ink-muted">
           {setup.doneCount} of {setup.total} done
@@ -169,7 +178,7 @@ function StepRail({ setup }: { setup: Setup }) {
                   {step.state === "done"
                     ? "Done"
                     : step.state === "waiting"
-                      ? "Being checked"
+                      ? "Checked in the background"
                       : step.state === "locked"
                         ? "Opens after the step before"
                         : step.problem
@@ -256,26 +265,24 @@ function StepFocus({ step, index, total }: { step: SetupStep; index: number; tot
   );
 }
 
-/** What our team is checking: sent, being checked, then what approval opens. */
-function ReviewFocus({ waiting, after }: { waiting: SetupStep[]; after: SetupStep | null }) {
+/**
+ * Everything the doer can do is done and the ID is still being checked. The check
+ * runs in the background, so this is a note, not a wall: the rest of the app stays open.
+ */
+function ReviewFocus({ waiting, trainingDone }: { waiting: SetupStep[]; trainingDone: boolean }) {
   const kyc = waiting.some((step) => step.id === "verify");
-  const application = waiting.some((step) => step.id === "join");
-  const what = kyc && application ? "your application and your PAN and bank" : kyc ? "your PAN and bank" : "your application";
   const timeline = [
-    { state: "done", title: "Sent", line: "Your details reached us." },
-    { state: "now", title: "Being checked", line: "A person on our team looks at them." },
-    {
-      state: "next",
-      title: "Approved",
-      line: after ? `Then the next step opens: ${after.short}.` : "Assigned offers opens and your first offer can reach you.",
-    },
+    { state: "done", title: "Sent", line: "Your ID, PAN and payout details reached us." },
+    { state: trainingDone ? "done" : "now", title: "Training", line: trainingDone ? "Done. Thank you." : "The mandatory third step." },
+    { state: "now", title: "Under verification", line: "Usually 24 to 48 hours. A supervisor will call you." },
+    { state: "next", title: "Verified", line: "Assigned offers opens and your first offer can reach you." },
   ];
   return (
     <FocusCard art={<CheckingArt />}>
-      <Eyebrow>Being checked</Eyebrow>
-      <FocusTitle>Our team is checking {what}</FocusTitle>
+      <Eyebrow>Under verification, 24 to 48 hours</Eyebrow>
+      <FocusTitle>{kyc ? "Your ID is now under verification" : "Our team is checking your details"}</FocusTitle>
       <p className="mt-3 max-w-[480px] text-[15px] font-medium leading-relaxed text-ink-2">
-        Nothing to do here for now. We will send you an alert when it is done{after ? ", and the next step opens" : ""}.
+        {trainingDone ? UNDER_VERIFICATION_MESSAGE : "This usually takes 24 to 48 hours. You can keep using the app meanwhile."}
       </p>
       <ol className="mt-5">
         {timeline.map((item, index) => (
@@ -304,6 +311,17 @@ function ReviewFocus({ waiting, after }: { waiting: SetupStep[]; after: SetupSte
           </li>
         ))}
       </ol>
+      <div className="mt-6 flex flex-wrap items-center gap-3">
+        <Button asChild variant="outline">
+          <Link to="/training">
+            Browse more courses
+            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+          </Link>
+        </Button>
+        <Button asChild variant="outline">
+          <Link to="/profile">Update your profile</Link>
+        </Button>
+      </div>
     </FocusCard>
   );
 }
@@ -382,9 +400,9 @@ function TaskDemoNote() {
 }
 
 /**
- * The dashboard before the first task: one step at a time, in strict order. The
- * steps run down the side, the step to do now gets the big card, and while our team
- * checks something the big card says so and the next step waits for the approval.
+ * The dashboard before the first task: one step at a time. The steps run down the
+ * side and the step to do now gets the big card. The ID check runs in the background,
+ * so it never holds the other steps back.
  */
 export function SetupDashboard({ stage, setup }: { stage: Exclude<DoerStage, "working">; setup: Setup }) {
   const reduceMotion = useReducedMotion();
@@ -397,7 +415,8 @@ export function SetupDashboard({ stage, setup }: { stage: Exclude<DoerStage, "wo
   let focus: React.ReactNode;
   if (stage === "approved") focus = <ApprovedFocus />;
   else if (stage === "review") {
-    focus = <ReviewFocus waiting={setup.waiting} after={setup.steps.find((step) => step.state === "locked") ?? null} />;
+    const training = setup.steps.find((step) => step.id === "training");
+    focus = <ReviewFocus waiting={setup.waiting} trainingDone={!training || training.state === "done"} />;
   } else if (next) focus = <StepFocus step={next} index={nextIndex} total={setup.total} />;
 
   const heading = stage === "approved" ? `You are in, ${name}` : stage === "review" ? `Almost there, ${name}` : `Hi, ${name}`;
@@ -405,9 +424,14 @@ export function SetupDashboard({ stage, setup }: { stage: Exclude<DoerStage, "wo
   return (
     <motion.div className="space-y-4" variants={gridMotion} initial={reduceMotion ? false : "hidden"} animate="show">
       <motion.header variants={cardMotion} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-1">
-        <h1 className="text-[34px] font-extrabold leading-[1.05] tracking-[-0.045em] sm:text-[44px]">
-          {profile.isLoading ? <span className="skeleton inline-block h-11 w-64 align-middle" /> : heading}
-        </h1>
+        <div className="min-w-0">
+          <h1 className="text-[34px] font-extrabold leading-[1.05] tracking-[-0.045em] sm:text-[44px]">
+            {profile.isLoading ? <span className="skeleton inline-block h-11 w-64 align-middle" /> : heading}
+          </h1>
+          {stage === "setup" ? (
+            <p className="mt-1.5 text-[15px] font-semibold text-ink-muted">Follow these steps to get your first gig</p>
+          ) : null}
+        </div>
         <p className="text-xs font-bold uppercase tracking-[0.08em] text-ink-muted sm:text-[13px]">{formatDayLong(new Date())}</p>
       </motion.header>
 
@@ -423,6 +447,18 @@ export function SetupDashboard({ stage, setup }: { stage: Exclude<DoerStage, "wo
           </div>
           <div className="order-1 flex min-w-0 flex-col gap-4 lg:order-2">
             {focus}
+            {stage === "setup" && setup.underVerification ? (
+              <SideNote
+                icon={Clock}
+                title="Under verification, 24 to 48 hours"
+                line="We check your ID in the background. Carry on with the steps meanwhile."
+                action={
+                  <Button asChild size="sm" variant="outline">
+                    <Link to="/verification">See status</Link>
+                  </Button>
+                }
+              />
+            ) : null}
             <TaskDemoNote />
           </div>
         </div>

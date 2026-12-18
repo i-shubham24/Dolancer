@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  BadgeCheck,
   Check,
   CheckCircle2,
   Clock,
@@ -30,7 +31,8 @@ import { cn } from "@/lib/cn";
 import { toUserError } from "@/lib/user-error";
 import { qk } from "@/lib/query-keys";
 import { updateProfileBasics } from "@/features/auth/api";
-import { useProfile } from "@/features/dashboard/queries";
+import { useGateState, useProfile } from "@/features/dashboard/queries";
+import { UNDER_VERIFICATION_MESSAGE } from "@/features/home/steps";
 import { UPI_PATTERN } from "@/features/payouts/api";
 import type { KycStatus } from "@/types/database";
 import {
@@ -201,27 +203,41 @@ function Field({
   );
 }
 
+/**
+ * The ID check runs in the background: once sent, the doer carries on with training
+ * and the rest of the app. Training is the mandatory third step, and a supervisor
+ * calls to confirm it before the ID is approved.
+ */
 function StatusCard({ status }: { status: KycStatus }) {
   const reduceMotion = useReducedMotion();
+  const gate = useGateState();
   const approved = status === "approved";
-  const stages = ["Sent", "Checking", "Verified"];
+  const trainingDone = Boolean(gate.data?.trainingDone);
+  const stages = ["Sent", "Under verification", "Verified"];
   const reached = approved ? 3 : 1;
   return (
     <motion.section variants={cardMotion} className={cn(CARD, "items-center gap-5 px-6 py-8 text-center")}>
       <motion.span
-        className={cn("flex h-20 w-20 items-center justify-center rounded-full", approved ? "bg-success-bg text-success-ink" : "bg-info-bg text-primary")}
+        className={cn("flex h-20 w-20 items-center justify-center rounded-full", approved ? "bg-info-bg text-primary" : "bg-warning-bg text-warning-ink")}
         initial={reduceMotion ? false : { scale: 0.6, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
         transition={{ type: "spring", stiffness: 260, damping: 18 }}
         aria-hidden="true"
       >
-        {approved ? <ShieldCheck className="h-10 w-10" /> : <Clock className="h-10 w-10" />}
+        {approved ? <BadgeCheck className="h-10 w-10" /> : <Clock className="h-10 w-10" />}
       </motion.span>
       <div>
-        <h2 className="text-xl font-extrabold tracking-[-0.03em]">{approved ? "You are verified" : "We are checking your details"}</h2>
-        <p className="mt-1 text-sm text-ink-2">
-          {approved ? "Your PAN, government ID and payout account are confirmed." : "QQD reviews your documents and a supervisor completes a short call. Raw ID files are deleted within 30 days of verification."}
+        <h2 className="text-xl font-extrabold tracking-[-0.03em]">{approved ? "You are verified" : "Under verification, 24 to 48 hours"}</h2>
+        <p className="mx-auto mt-1 max-w-md text-sm text-ink-2">
+          {approved
+            ? "Your PAN, government ID and payout account are confirmed."
+            : trainingDone
+              ? UNDER_VERIFICATION_MESSAGE
+              : "We check your details in the background. You do not need to wait here. Carry on with the mandatory training meanwhile."}
         </p>
+        {!approved ? (
+          <p className="mx-auto mt-2 max-w-md text-xs font-semibold text-ink-muted">Raw ID files are deleted within 30 days of verification.</p>
+        ) : null}
       </div>
       <ol className="grid w-full max-w-md grid-cols-3 gap-2" aria-label="Progress">
         {stages.map((label, index) => {
@@ -242,14 +258,22 @@ function StatusCard({ status }: { status: KycStatus }) {
           );
         })}
       </ol>
-      {approved ? (
-        <Button asChild>
+      <div className="flex flex-wrap justify-center gap-3">
+        {!approved && !trainingDone ? (
+          <Button asChild>
+            <Link to="/training">
+              Go to training
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          </Button>
+        ) : null}
+        <Button asChild variant={approved || trainingDone ? "primary" : "outline"}>
           <Link to="/dashboard">
             Back to your dashboard
-            <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            {approved || trainingDone ? <ArrowRight className="h-4 w-4" aria-hidden="true" /> : null}
           </Link>
         </Button>
-      ) : null}
+      </div>
     </motion.section>
   );
 }
@@ -336,7 +360,7 @@ export function VerificationPage() {
             : { method: "bank", accountNumber: account, ifsc, name: holder.trim() },
       }),
     onSuccess: () => {
-      toast.success("Sent. We will let you know once it is checked.");
+      toast.success("Sent. We check it in the background, so carry on with your training.");
       void queryClient.invalidateQueries({ queryKey: qk.kyc() });
       void queryClient.invalidateQueries({ queryKey: qk.gate() });
       void queryClient.invalidateQueries({ queryKey: qk.payouts.methods() });

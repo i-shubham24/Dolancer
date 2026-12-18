@@ -1,41 +1,27 @@
+import * as Switch from "@radix-ui/react-switch";
 import { cn } from "@/lib/cn";
-import {
-  AVAILABILITY_COPY,
-  MAX_ACTIVE_PROJECTS,
-  type DoerAvailability,
-} from "@/stores/useAvailabilityStore";
-import { normalizeAvailability } from "@/api/adapters";
+import { availabilityState, AVAILABILITY_COPY, MAX_ACTIVE_PROJECTS } from "@/stores/useAvailabilityStore";
 import { useAuth } from "@/providers/AuthProvider";
 import { useAvailability } from "./queries";
 
-const DOT: Record<DoerAvailability, string> = {
+const DOT = {
   available: "bg-success-dot status-dot-pulse",
-  busy: "bg-warning-dot",
-  away: "bg-neutral-dot",
-};
-
-const OPTIONS: { value: DoerAvailability; label: string }[] = [
-  { value: "available", label: "Available" },
-  { value: "busy", label: "Busy" },
-  { value: "away", label: "Away" },
-];
+  paused: "bg-neutral-dot",
+} as const;
 
 /**
- * Three-state availability control (Available / Busy / Away) with auto-busy cap display.
- * When 3 active projects are held, "Available" cannot be selected until one closes.
+ * A simple on/off switch: Available or Paused. On sends "available" to the backend,
+ * off sends "away". At the task cap it reads Paused and cannot be switched on until
+ * a task finishes.
  */
 export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean }) {
   const { isSuspended } = useAuth();
-  const { status, activeCount, atCap, isLoading, isSaving, setStatus } = useAvailability();
-  const safeStatus = normalizeAvailability(status);
+  const { status, available, activeCount, atCap, isLoading, isSaving, setAvailable } = useAvailability();
 
   if (isLoading) {
     return (
       <div
-        className={cn(
-          "skeleton rounded-xl",
-          collapsed ? "mx-auto h-10 w-10" : "h-16 w-full",
-        )}
+        className={cn("skeleton rounded-xl", collapsed ? "mx-auto h-10 w-10" : "h-11 w-full")}
         aria-hidden="true"
       />
     );
@@ -45,59 +31,38 @@ export function AvailabilityToggle({ collapsed = false }: { collapsed?: boolean 
     return null;
   }
 
-  const copy = AVAILABILITY_COPY[safeStatus] ?? AVAILABILITY_COPY.busy;
+  const state = availabilityState({ activeCount, available, status });
+  const copy = AVAILABILITY_COPY[state];
+  const on = state === "available";
   const detail = atCap
-    ? `At ${activeCount}/${MAX_ACTIVE_PROJECTS} active projects (auto-busy). Switches back when one finishes.`
+    ? `You hold ${MAX_ACTIVE_PROJECTS} tasks, the most at once. Available comes back when one finishes.`
     : copy.detail;
 
   return (
     <div
       title={detail}
       className={cn(
-        "flex w-full flex-col gap-2 rounded-xl bg-white p-2.5 ring-1 ring-ink/[0.05] shadow-xs transition-opacity",
+        "flex h-11 w-full items-center justify-between rounded-xl bg-white px-3.5 ring-1 ring-ink/[0.05] shadow-xs transition-colors",
         isSaving && "opacity-70",
       )}
     >
-      <div className="flex items-center justify-between gap-2 px-1">
-        <span className="flex items-center gap-2 min-w-0">
-          <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", DOT[safeStatus])} />
-          <span className="truncate text-[12.5px] font-extrabold tracking-[-0.01em] text-ink">
-            {atCap ? "Auto-busy (3/3)" : copy.label}
-          </span>
-        </span>
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span aria-hidden="true" className={cn("h-2 w-2 shrink-0 rounded-full", DOT[state])} />
+        <span className="truncate text-[13px] font-bold tracking-[-0.01em] text-ink">{copy.label}</span>
       </div>
-
-      <div role="radiogroup" aria-label="Availability status" className="grid grid-cols-3 gap-1 rounded-lg bg-panel p-1">
-        {OPTIONS.map((option) => {
-          const selected = safeStatus === option.value;
-          const disabled = isSuspended || isSaving || (option.value === "available" && atCap);
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              disabled={disabled}
-              title={option.value === "available" && atCap ? `Disabled at ${MAX_ACTIVE_PROJECTS}/${MAX_ACTIVE_PROJECTS} active projects` : undefined}
-              onClick={() => setStatus(option.value)}
-              className={cn(
-                "min-h-[32px] rounded-md px-1.5 text-[11px] font-bold transition-colors focus-visible:outline-2 focus-visible:outline-primary",
-                selected
-                  ? "bg-white text-ink shadow-xs"
-                  : "text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-45",
-              )}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-      </div>
-
-      {atCap ? (
-        <p className="px-1 text-[10.5px] font-semibold leading-snug text-warning-ink">
-          Cap reached (3/3). Available returns when one finishes.
-        </p>
-      ) : null}
+      <Switch.Root
+        checked={on}
+        onCheckedChange={setAvailable}
+        disabled={isSaving || isSuspended || (atCap && !on)}
+        aria-label={`Available for new work: ${on ? "on" : "off"}. ${detail}`}
+        className={cn(
+          // The invisible ring around it gives a finger a 44px target without moving anything.
+          "relative h-[22px] w-[38px] shrink-0 rounded-full transition-colors before:absolute before:-inset-[11px] before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-60",
+          on ? "bg-success-dot" : "bg-muted",
+        )}
+      >
+        <Switch.Thumb className="block h-4 w-4 translate-x-[3px] rounded-full bg-white shadow-[0_1px_2px_rgba(0,0,0,0.2)] transition-transform data-[state=checked]:translate-x-[19px]" />
+      </Switch.Root>
     </div>
   );
 }

@@ -187,6 +187,7 @@ export function UpNextCard({
   unlocked,
   withSupervisor = 0,
   reopened = null,
+  underVerification = false,
 }: {
   project: DoerProject | null;
   loading: boolean;
@@ -195,6 +196,8 @@ export function UpNextCard({
   withSupervisor?: number;
   /** A setup step that came back, shown instead of a generic "get verified". */
   reopened?: { title: string; href: string } | null;
+  /** The ID was sent and is checked in the background (24 to 48 hours). */
+  underVerification?: boolean;
 }) {
   if (loading) {
     return (
@@ -229,12 +232,14 @@ export function UpNextCard({
               ? "Accept an offer and it shows here with its deadline."
               : reopened
                 ? `${reopened.title} and new offers can reach you again.`
-                : "Finish your setup and your first offers can arrive."}
+                : underVerification
+                  ? "Your ID is under verification. This usually takes 24 to 48 hours."
+                  : "Finish your setup and your first offers can arrive."}
           </p>
         </div>
         <Button asChild className="self-center">
-          <Link to={withSupervisor > 0 ? "/work" : unlocked ? "/pool" : (reopened?.href ?? "/dashboard")}>
-            {withSupervisor > 0 ? "See your work" : unlocked ? "See offers" : reopened ? "Continue" : "Finish setup"}
+          <Link to={withSupervisor > 0 ? "/work" : unlocked ? "/pool" : (reopened?.href ?? (underVerification ? "/verification" : "/dashboard"))}>
+            {withSupervisor > 0 ? "See your work" : unlocked ? "See offers" : reopened ? "Continue" : underVerification ? "See status" : "Finish setup"}
             <ArrowRight className="h-4 w-4" aria-hidden="true" />
           </Link>
         </Button>

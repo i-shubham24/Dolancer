@@ -39,7 +39,7 @@ export async function fetchProfile(): Promise<ProfileRow & { availability?: "ava
 }
 
 export async function setAvailability(next: "available" | "busy" | "away" | boolean): Promise<void> {
-  const availability = typeof next === "boolean" ? (next ? "available" : "busy") : normalizeAvailability(next);
+  const availability = typeof next === "boolean" ? (next ? "available" : "away") : normalizeAvailability(next);
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {

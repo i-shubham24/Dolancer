@@ -435,6 +435,25 @@ interface DemoState {
   ticketMessages: Record<string, TicketMessage[]>;
 }
 
+const DEMO_KYC_KEY = "dolancer.demo.kyc";
+
+/** The demo verification state, from `?demoKyc=` in the address (kept for the tab session). */
+function readDemoKyc(): KycStatus {
+  const states: KycStatus[] = ["pending", "submitted", "approved", "rejected"];
+  try {
+    const wanted = new URLSearchParams(window.location.search).get("demoKyc");
+    if (wanted && (states as string[]).includes(wanted)) {
+      window.sessionStorage.setItem(DEMO_KYC_KEY, wanted);
+      return wanted as KycStatus;
+    }
+    const kept = window.sessionStorage.getItem(DEMO_KYC_KEY);
+    if (kept && (states as string[]).includes(kept)) return kept as KycStatus;
+  } catch {
+    // No window or storage (tests): fall back to not verified.
+  }
+  return "pending";
+}
+
 export const demo: DemoState = {
   profile: {
     full_name: "Shubham",
@@ -645,7 +664,8 @@ export const demo: DemoState = {
   ],
 
   // Not verified, so the verification steps and the welcome checklist can be walked through.
-  kyc: "pending",
+  // Add ?demoKyc=pending|submitted|approved|rejected to the address to see another state.
+  kyc: readDemoKyc(),
 
   // L2 at 10 & 4.0, L3 at 30 & 4.0
   rating: { average: 4.8, count: 18, level: "L2" },
@@ -948,10 +968,15 @@ export function demoSimulateInvite(): boolean {
   return true;
 }
 
-/** The reviewer approves a demo verification a few seconds after it is sent. */
+/**
+ * In the real flow the ID is checked in the background and approved within 24 to 48
+ * hours, after the mandatory training is done and a supervisor has called. The demo
+ * approves a few seconds after both are in, so the verified state can be seen.
+ */
 export function demoApproveKycSoon(): void {
   window.setTimeout(() => {
     if (demo.kyc !== "submitted") return;
+    if (!demo.lessons.filter((lesson) => !lesson.category).every((lesson) => lesson.completed)) return;
     demo.kyc = "approved";
     demo.notifications.unshift({
       id: demoId("note"),
@@ -960,7 +985,7 @@ export function demoApproveKycSoon(): void {
       read_at: null,
       created_at: new Date().toISOString(),
     });
-  }, 6000);
+  }, 8000);
 }
 
 /**
@@ -1031,7 +1056,7 @@ export function demoGradeLesson(
 export function demoGateState(): DoerGateState {
   const kycDone = demo.kyc === "approved";
   const skillsDone = demo.skills.some((skill) => skill.selected);
-  // Only the required modules count for readiness score; never blocks offers (PRD FR-DO-007).
+  // Only the required modules count. Training is the mandatory third setup step.
   const trainingDone = demo.lessons.filter((lesson) => !lesson.category).every((lesson) => lesson.completed);
   const steps = [kycDone, skillsDone, trainingDone];
 

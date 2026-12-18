@@ -1,6 +1,6 @@
 # Dolancer round 2 status
 
-Date: 2026-12-17. Backend read: `assignX-backend` 546768d (read only). Brief: `AssignX Supervisor/docs/handoff/DOLANCER-ROUND2-PROMPT.md`.
+Date: 2026-12-17. Backend read: the platform backend at 546768d (read only). Brief: the round 2 handoff prompt.
 
 `npm run verify` passes (typecheck, lint, 28 tests, secret scan, copy guard, build). Changes are uncommitted.
 

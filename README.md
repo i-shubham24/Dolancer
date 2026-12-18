@@ -1,6 +1,6 @@
 # Dolancer
 
-The doer-facing web application for the AssignX platform. Built with React 19, Vite, Tailwind CSS v4, TanStack Query, and Socket.IO targeting the NestJS + Prisma + PostgreSQL backend (`/api/v1/*` and `/chat`).
+The doer-facing web application for Dolancer. Built with React 19, Vite, Tailwind CSS v4, TanStack Query, and Socket.IO targeting the NestJS + Prisma + PostgreSQL backend (`/api/v1/*` and `/chat`).
 
 Vetted specialists ("doers") receive pre-scoped, fixed-payout projects from a supervisor, complete the work inside a supervisor-provided company workspace, communicate strictly through the internal supervisor channel, and receive automated payouts with Section 194J TDS transparency.
 

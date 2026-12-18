@@ -48,11 +48,10 @@ function daypart(hour: number): string {
 }
 
 /** One plain sentence on where the doer's work stands. */
-function summary(active: DoerProject[], next: DoerProject | null, unlocked: boolean): string {
+function summary(active: DoerProject[], next: DoerProject | null, unlocked: boolean, underVerification = false): string {
   if (active.length === 0) {
-    return unlocked
-      ? "No tasks right now. Offers that match your skills show up here."
-      : "Finish your setup to start getting offers.";
+    if (unlocked) return "No tasks right now. Offers that match your skills show up here.";
+    return underVerification ? "Under verification, 24 to 48 hours. Offers start once it is done." : "Finish your setup to start getting offers.";
   }
   const review = active.filter((p) => p.status === "in_review" || p.status === "delivered").length;
   let text = `You have ${active.length} task${active.length === 1 ? "" : "s"}`;
@@ -126,7 +125,12 @@ export function DashboardPage() {
   const { stage, setup, loading } = useDoerStage();
   if (loading) return <div className="skeleton h-[420px] w-full rounded-[20px]" aria-busy="true" />;
   if (stage !== "working") return <SetupDashboard stage={stage} setup={setup} />;
-  return <WorkDashboard reopened={setup.steps.find((step) => step.state !== "done") ?? null} />;
+  return (
+    <WorkDashboard
+      reopened={setup.steps.find((step) => step.state === "current") ?? null}
+      underVerification={setup.underVerification}
+    />
+  );
 }
 
 /**
@@ -141,7 +145,14 @@ export function DashboardPage() {
  * `reopened` is a setup step that came back after the doer started working (a new
  * required training module, say), so prompts point at it rather than at verification.
  */
-function WorkDashboard({ reopened }: { reopened: { title: string; href: string } | null }) {
+function WorkDashboard({
+  reopened,
+  underVerification,
+}: {
+  reopened: { title: string; href: string } | null;
+  /** The ID was sent and is checked in the background (24 to 48 hours). */
+  underVerification: boolean;
+}) {
   const reduceMotion = useReducedMotion();
   const profile = useProfile();
   const gate = useGateState();
@@ -234,7 +245,7 @@ function WorkDashboard({ reopened }: { reopened: { title: string; href: string }
               ? moneySummary(earnings.data?.netPaise, ledger.data ?? [])
               : projects.isLoading
                 ? "Checking your work..."
-                : summary(active, upNext, unlocked)}
+                : summary(active, upNext, unlocked, underVerification)}
           </p>
         </div>
         <div className="flex w-full items-center sm:w-auto">
@@ -261,7 +272,7 @@ function WorkDashboard({ reopened }: { reopened: { title: string; href: string }
               activeLoading={projects.isLoading}
               dueThisWeek={dueThisWeek}
             />
-            <UpNextCard project={upNext} loading={projects.isLoading} unlocked={unlocked} withSupervisor={inReview} reopened={reopened} />
+            <UpNextCard project={upNext} loading={projects.isLoading} unlocked={unlocked} withSupervisor={inReview} reopened={reopened} underVerification={underVerification} />
             <WeekCard events={calendar.events} loading={calendar.isLoading} />
             <WorkList
               projects={active}
@@ -273,6 +284,7 @@ function WorkDashboard({ reopened }: { reopened: { title: string; href: string }
                 setPeekOpen(true);
               }}
               unlocked={unlocked}
+              underVerification={underVerification}
             />
             <OffersCard
               offers={pool.data ?? []}
