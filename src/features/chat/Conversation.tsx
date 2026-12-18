@@ -14,6 +14,7 @@ import { useChatReadStore } from "@/stores/useChatReadStore";
 import { cleanText, checkDisallowedContactInfo } from "@/lib/input-safety";
 import { fetchAttachmentBlobUrl, fetchChatMeta, type ChatChannel, type ChatMessage } from "./api";
 import { blockedCopy, heldCopy } from "./thread";
+import { addChatFiles, CHAT_ATTACHMENT_ACCEPT, formatBytes } from "./attachments";
 import { useConversation } from "./useConversation";
 import { VIRTUALIZE_ABOVE, VirtualMessageList } from "./VirtualMessageList";
 
@@ -52,6 +53,8 @@ export function Conversation({
   const { user } = useAuth();
   const markRead = useChatReadStore((state) => state.markRead);
   const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const fileInput = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const draftKey = `dolancer.chat.draft.${threadId}.${channel}`;
@@ -148,13 +151,22 @@ export function Conversation({
 
   const overLimit = draft.length > MAX_MESSAGE_LENGTH;
   const contactWarning = checkDisallowedContactInfo(draft.trim());
-  const canSend = canCompose && draft.trim().length > 0 && !overLimit && !contactWarning;
+  const canSend = canCompose && (draft.trim().length > 0 || files.length > 0) && !overLimit && !contactWarning;
 
   function submit() {
     if (!canSend) return;
     atBottom.current = true;
-    convo.send(draft);
+    convo.send(draft, files);
     setDraft("");
+    setFiles([]);
+  }
+
+  function pickFiles(list: FileList | null) {
+    if (!list || list.length === 0) return;
+    const result = addChatFiles(files, Array.from(list));
+    setFiles(result.files);
+    result.rejected.forEach((reason) => toast.error(reason));
+    if (fileInput.current) fileInput.current.value = "";
   }
 
   const renderMessage = (message: ChatMessage, index: number) => {
@@ -167,7 +179,7 @@ export function Conversation({
     const local = message.local;
     const checking = mine && !local && message.state === "pending";
     const held = mine && message.state === "held";
-    const files = message.attachments ?? [];
+    const attached = message.attachments ?? [];
     return (
       <div className={cn("transition-opacity duration-400", message.fading && "opacity-0")} data-message-id={message.id}>
         {showDay ? (
@@ -192,7 +204,7 @@ export function Conversation({
               )}
             >
               <p className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed">{message.body}</p>
-              {files.map((file) => (
+              {attached.map((file) => (
                 <button
                   key={file.id}
                   type="button"
@@ -205,6 +217,7 @@ export function Conversation({
                 >
                   <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
                   <span className="truncate">{file.filename}</span>
+                  {file.sizeBytes ? <span className="ml-auto shrink-0 font-semibold opacity-70">{formatBytes(file.sizeBytes)}</span> : null}
                 </button>
               ))}
               <p className={cn("mt-1 text-right text-[10.5px] font-semibold", mine ? "text-inverse/70" : "text-ink-3")}>
@@ -316,7 +329,42 @@ export function Conversation({
 
       {canCompose ? (
         <div className="border-t border-line-subtle bg-white p-3">
-          <div className="flex items-end gap-2 rounded-2xl bg-panel/70 p-1.5 pl-3.5 ring-1 ring-transparent focus-within:ring-primary/30">
+          {files.length > 0 ? (
+            <ul className="mb-2 flex flex-wrap gap-1.5" aria-label="Files to send">
+              {files.map((file, i) => (
+                <li key={`${file.name}-${i}`} className="flex max-w-[14rem] items-center gap-1.5 rounded-full bg-panel px-2.5 py-1 text-[11.5px] font-bold">
+                  <Paperclip className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{file.name}</span>
+                  <span className="shrink-0 font-semibold text-ink-3">{formatBytes(file.size)}</span>
+                  <button
+                    type="button"
+                    onClick={() => setFiles((list) => list.filter((_, j) => j !== i))}
+                    aria-label={`Remove ${file.name}`}
+                    className="shrink-0 text-ink-3 hover:text-ink"
+                  >
+                    <X className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          <div className="flex items-end gap-1 rounded-2xl bg-panel/70 p-1.5 pl-1.5 ring-1 ring-transparent focus-within:ring-primary/30">
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              accept={CHAT_ATTACHMENT_ACCEPT}
+              className="hidden"
+              onChange={(event) => pickFiles(event.target.files)}
+            />
+            <button
+              type="button"
+              onClick={() => fileInput.current?.click()}
+              aria-label="Attach files"
+              className="flex h-10 w-8 shrink-0 items-center justify-center text-ink-3 hover:text-ink"
+            >
+              <Paperclip className="h-4 w-4" aria-hidden="true" />
+            </button>
             <textarea
               rows={1}
               value={draft}
