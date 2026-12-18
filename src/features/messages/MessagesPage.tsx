@@ -8,7 +8,6 @@ import { SupervisorAvatar } from "@/components/app/SupervisorAvatar";
 import { cn } from "@/lib/cn";
 import { isActiveStatus, statusDisplay } from "@/lib/status";
 import { useAuth } from "@/providers/AuthProvider";
-import { isUnread, useChatReadStore } from "@/stores/useChatReadStore";
 import { formatDayShort } from "@/features/calendar/dates";
 import { Conversation } from "@/features/chat/Conversation";
 import { ProjectChat } from "@/features/chat/ChatPanel";
@@ -143,15 +142,13 @@ export function MessagesPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const inbox = useInbox();
-  const since = useChatReadStore((state) => state.since);
-  const readAt = useChatReadStore((state) => state.readAt);
   const [query, setQuery] = useState("");
   const [tabChoice, setTabChoice] = useState<Tab | null>(null);
 
-  const threads = useMemo(() => inbox.data ?? [], [inbox.data]);
+  const threads = useMemo(() => inbox.data?.threads ?? [], [inbox.data]);
   const selected = threads.find((thread) => thread.id === threadId) ?? null;
   const tab: Tab = tabChoice ?? selected?.kind ?? "project";
-  const unread = (thread: InboxThread) => isUnread(thread, user?.id, { since, readAt });
+  const unread = (thread: InboxThread) => thread.unread > 0;
 
   // On a wide screen, open the newest conversation rather than an empty pane.
   useEffect(() => {
@@ -303,6 +300,7 @@ export function MessagesPage() {
                 key={selected.id}
                 projectId={selected.projectId}
                 header={() => <ThreadHeader thread={selected} />}
+                unread={selected.unreadByChannel}
                 label={`Chat about ${selected.title}`}
                 fill
                 className="h-full min-h-0 rounded-none shadow-none ring-0 hover:shadow-none"

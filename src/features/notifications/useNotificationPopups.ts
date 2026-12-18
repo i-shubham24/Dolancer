@@ -14,6 +14,18 @@ const DEMO_FLAG = "dolancer.demo.eventShown";
 const DEMO_INVITE_FLAG = "dolancer.demo.inviteShown";
 
 /**
+ * What to refetch for an account-wide socket event. Read on another device, a project
+ * change or lost access moves unread counts; a new alert (new messages are batched
+ * into one) means the alerts and the inbox both changed.
+ */
+export function queriesForAccountEvent(event?: string): ReadonlyArray<readonly unknown[]> {
+  if (event === "chat:read" || event === "project:updated" || event === "chat:access-revoked") {
+    return [qk.work.inbox()];
+  }
+  return [qk.notifications.all(), qk.work.inbox()];
+}
+
+/**
  * Turns new alerts into pop-ups, wherever the doer is in the app.
  *
  * The first list that loads is treated as already seen, so opening the app never
@@ -27,9 +39,12 @@ export function useNotificationPopups() {
   const push = usePopupStore((state) => state.push);
   const seen = useRef<Set<string> | null>(null);
 
-  const refresh = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: qk.notifications.all() });
-  }, [queryClient]);
+  const refresh = useCallback(
+    (event?: string) => {
+      for (const queryKey of queriesForAccountEvent(event)) void queryClient.invalidateQueries({ queryKey });
+    },
+    [queryClient],
+  );
   useNotificationStream(user?.id ?? null, refresh);
 
   useEffect(() => {

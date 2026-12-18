@@ -1,7 +1,7 @@
 import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { fetchProjects } from "@/features/work/api";
+import { normalizeCategorySlug, normalizeProjectStatus } from "@/api/adapters";
 import { taskTitle } from "@/lib/task-title";
 import type { ProjectStatus } from "@/types/database";
 
@@ -81,6 +81,80 @@ export interface InboxThread {
   workingDocUrl: string | null;
   last: ChatMessage | null;
   updatedAt: string;
+  /** Unread messages across the threads, from the server's read markers. */
+  unread: number;
+  /** Unread per thread, for the Client and Supervisor tabs. */
+  unreadByChannel: Partial<Record<ChatChannel, number>>;
+}
+
+interface InboxItemDto {
+  projectId: string;
+  projectCode: string;
+  category: string;
+  status: string;
+  channel: ChatChannel;
+  workId?: string;
+  last: { id: string; kind: "message" | "system"; senderLabel: string | null; isOwn: boolean; preview: string; createdAt: string } | null;
+  unreadCount: number;
+  updatedAt: string;
+}
+
+/**
+ * Folds `GET /chat/inbox` rows (one per project and thread) into one conversation per
+ * project, newest activity first. Doers are never sent the client-written title, so a
+ * task is named by its code.
+ */
+export function groupInbox(items: InboxItemDto[]): InboxThread[] {
+  const byProject = new Map<string, InboxThread>();
+  for (const row of items) {
+    const last: ChatMessage | null = row.last
+      ? {
+          id: row.last.id,
+          authorId: "",
+          body: row.last.preview,
+          createdAt: row.last.createdAt,
+          kind: row.last.kind,
+          isOwn: row.last.isOwn,
+          senderLabel: row.last.senderLabel,
+          channel: row.channel,
+        }
+      : null;
+    const thread = byProject.get(row.projectId);
+    if (!thread) {
+      byProject.set(row.projectId, {
+        id: row.projectId,
+        kind: "project",
+        title: `Task ${row.projectCode}`,
+        category: normalizeCategorySlug(row.category),
+        projectId: row.projectId,
+        workId: row.workId ?? null,
+        offerId: null,
+        status: normalizeProjectStatus(row.status),
+        workingDocUrl: null,
+        last,
+        updatedAt: row.updatedAt,
+        unread: row.unreadCount,
+        unreadByChannel: { [row.channel]: row.unreadCount },
+      });
+      continue;
+    }
+    thread.unread += row.unreadCount;
+    thread.unreadByChannel[row.channel] = row.unreadCount;
+    if (row.updatedAt > thread.updatedAt) thread.updatedAt = row.updatedAt;
+    if (last && (!thread.last || last.createdAt > thread.last.createdAt)) thread.last = last;
+  }
+  return [...byProject.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export interface InboxResult {
+  threads: InboxThread[];
+  totalUnread: number;
+}
+
+/** Moves this doer's read marker in one thread forward (never back). */
+export async function markThreadRead(projectId: string, channel: ChatChannel, lastReadMessageId: string): Promise<void> {
+  if (isDemo()) return;
+  await api.post(`/projects/${encodeURIComponent(projectId)}/chat/read`, { channel, lastReadMessageId });
 }
 
 interface AttachmentDto {
@@ -328,32 +402,6 @@ export async function postThreadMessage(
   return mapChatMessage(projectId, dto);
 }
 
-/**
- * One page of `GET /projects/:id/internal-messages?before=&limit=` (`ListMessagesQueryDto`).
- * Response (`chat.service.ts` getHistory): `{ channel, messages (oldest first), hasMore,
- * nextCursor, readOnly, canSend }`. A message that fails to map is skipped.
- */
-export async function fetchMessagePage(
-  projectId: string,
-  options: { before?: string | null; limit?: number } = {},
-): Promise<{ messages: ChatMessage[]; nextCursor: string | null }> {
-  const query = new URLSearchParams();
-  if (options.before) query.set("before", options.before);
-  if (options.limit) query.set("limit", String(options.limit));
-  const qs = query.toString() ? `?${query.toString()}` : "";
-  const res = await api.get<{ messages?: InternalMessageDto[]; nextCursor?: string | null }>(
-    `/projects/${encodeURIComponent(projectId)}/internal-messages${qs}`,
-  );
-  const messages = (res?.messages ?? []).flatMap((dto) => {
-    try {
-      return dto ? [mapChatMessage(projectId, dto)] : [];
-    } catch {
-      return [];
-    }
-  });
-  return { messages, nextCursor: res?.nextCursor ?? null };
-}
-
 export async function uploadChatAttachment(
   projectId: string,
   file: File,
@@ -383,16 +431,19 @@ export async function fetchAttachmentBlobUrl(projectId: string, attachmentId: st
 }
 
 /**
- * Every conversation the doer has, newest activity first.
+ * Every conversation the doer has, newest activity first, with unread counts from the
+ * server's read markers.
  */
-export async function fetchInbox(): Promise<InboxThread[]> {
+export async function fetchInbox(): Promise<InboxResult> {
   if (isDemo()) {
-    const { demo, demoRespond, demoThreadId } = await loadDemoData();
+    const { DEMO_USER_ID, demo, demoRespond, demoThreadId } = await loadDemoData();
     return demoRespond(() => {
       const lastOf = (threadId: string) => {
         const list = demo.messages[threadId] ?? [];
         return list[list.length - 1] ?? null;
       };
+      const unreadOf = (last: ChatMessage | null) =>
+        last && !last.isOwn && last.authorId !== DEMO_USER_ID && last.kind !== "system" ? 1 : 0;
       const projects: InboxThread[] = demo.projects.map((project) => {
         const id = demoThreadId(project.id);
         const last = lastOf(id);
@@ -408,6 +459,8 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           workingDocUrl: project.workingDocUrl,
           last,
           updatedAt: last?.createdAt ?? project.updatedAt,
+          unread: unreadOf(last),
+          unreadByChannel: { internal: unreadOf(last) },
         };
       });
       const invites: InboxThread[] = demo.invites.map((invite) => {
@@ -424,42 +477,16 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           workingDocUrl: null,
           last,
           updatedAt: last?.createdAt ?? invite.createdAt,
+          unread: unreadOf(last),
+          unreadByChannel: { internal: unreadOf(last) },
         };
       });
-      return [...projects, ...invites].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const threads = [...projects, ...invites].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return { threads, totalUnread: threads.reduce((n, t) => n + t.unread, 0) };
     });
   }
 
-  const [active, closed] = await Promise.all([fetchProjects("active"), fetchProjects("closed")]);
-  const projects = [...active, ...closed];
-  if (projects.length === 0) return [];
-
-  const chats = await Promise.all(
-    projects.map(async (project) => {
-      try {
-        // Only the newest message is needed for the inbox row, not the whole history.
-        const { messages } = await fetchMessagePage(project.projectId, { limit: 1 });
-        const last = messages[messages.length - 1] ?? null;
-        return { project, last };
-      } catch {
-        return { project, last: null };
-      }
-    }),
-  );
-
-  return chats
-    .map(({ project, last }): InboxThread => ({
-      id: project.projectId,
-      kind: "project",
-      title: taskTitle(project),
-      category: project.category,
-      projectId: project.projectId,
-      workId: project.id,
-      offerId: null,
-      status: project.status,
-      workingDocUrl: project.workingDocUrl,
-      last,
-      updatedAt: last?.createdAt ?? project.updatedAt,
-    }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const res = await api.get<{ items?: InboxItemDto[]; totalUnread?: number }>("/chat/inbox");
+  const threads = groupInbox(res?.items ?? []);
+  return { threads, totalUnread: res?.totalUnread ?? threads.reduce((n, t) => n + t.unread, 0) };
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send, Paperclip, MessagesSquare, Lock, RotateCcw, X } from "lucide-react";
 import { Skeleton } from "@/components/brutal/Skeleton";
@@ -10,10 +10,9 @@ import { qk } from "@/lib/query-keys";
 import { toUserError } from "@/lib/user-error";
 import { MAX_MESSAGE_LENGTH } from "@/lib/constants";
 import { useAuth } from "@/providers/AuthProvider";
-import { useChatReadStore } from "@/stores/useChatReadStore";
 import { cleanText, CONTACT_HINT, looksLikeContactInfo } from "@/lib/input-safety";
-import { fetchAttachmentBlobUrl, fetchChatMeta, type ChatChannel, type ChatMessage } from "./api";
-import { blockedCopy, heldCopy } from "./thread";
+import { fetchAttachmentBlobUrl, fetchChatMeta, markThreadRead, type ChatChannel, type ChatMessage } from "./api";
+import { blockedCopy, heldCopy, readTarget } from "./thread";
 import { addChatFiles, CHAT_ATTACHMENT_ACCEPT, formatBytes } from "./attachments";
 import { useConversation } from "./useConversation";
 import { VIRTUALIZE_ABOVE, VirtualMessageList } from "./VirtualMessageList";
@@ -51,7 +50,7 @@ export function Conversation({
   renderOffer?: (offerId: string) => React.ReactNode;
 }) {
   const { user } = useAuth();
-  const markRead = useChatReadStore((state) => state.markRead);
+  const queryClient = useQueryClient();
   const [draft, setDraft] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -111,9 +110,28 @@ export function Conversation({
     return () => cancelAnimationFrame(frame);
   }, [lastId, virtual]);
 
+  // Read up to the newest message from someone else, a second after it is on screen
+  // with the tab visible. The marker only moves forward, so a repeat is harmless.
+  const target = convo.state === "ready" ? (readTarget(items)?.id ?? null) : null;
+  const marked = useRef<string | null>(null);
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState === "visible");
   useEffect(() => {
-    if (lastId) markRead(threadId);
-  }, [lastId, threadId, markRead]);
+    const update = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", update);
+    return () => document.removeEventListener("visibilitychange", update);
+  }, []);
+  useEffect(() => {
+    if (!target || !visible || marked.current === target) return;
+    const timer = window.setTimeout(() => {
+      marked.current = target;
+      markThreadRead(threadId, channel, target)
+        .then(() => queryClient.invalidateQueries({ queryKey: qk.work.inbox() }))
+        .catch(() => {
+          marked.current = null;
+        });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [target, visible, threadId, channel, queryClient]);
 
   // Older history: keep the reader's place when a page is added above.
   const anchor = useRef<{ height: number; top: number } | null>(null);
