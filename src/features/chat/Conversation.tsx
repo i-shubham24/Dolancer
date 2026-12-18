@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send, Paperclip, MessagesSquare } from "lucide-react";
@@ -92,7 +92,8 @@ export function Conversation({
     void queryClient.invalidateQueries({ queryKey: qk.work.inbox() });
   }, [queryClient, threadId]);
 
-  useThreadStream(threadId, onIncoming);
+  const streamHandlers = useMemo(() => ({ onUpsert: onIncoming, onRemoved: onIncoming }), [onIncoming]);
+  useThreadStream(threadId, "internal", streamHandlers);
 
   const items = messages.data ?? [];
   // The newest message, not the count: the list is capped, so on a long thread a new
