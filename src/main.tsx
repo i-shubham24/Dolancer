@@ -5,9 +5,10 @@ import "./index.css";
 import { reloadPageForNewDeploy } from "./lib/lazyWithRetry";
 
 // Auto-reload when Vite encounters a preload chunk error from a fresh deployment
+// Only swallow the error when a reload is really on its way. Swallowing it otherwise makes the
+// dynamic import resolve to undefined and the route crashes with "reading 'AppShell'".
 window.addEventListener("vite:preloadError", (event) => {
-  event.preventDefault();
-  reloadPageForNewDeploy();
+  if (reloadPageForNewDeploy()) event.preventDefault();
 });
 
 // Sync the persisted palette BEFORE first paint so the loader (and every

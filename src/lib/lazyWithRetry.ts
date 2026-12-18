@@ -21,7 +21,10 @@ export function isChunkLoadError(err: unknown): boolean {
     message.includes("Expected a JavaScript-or-Wasm module script") ||
     message.includes("Importing a module script failed") ||
     message.includes("error loading dynamically imported module") ||
-    message.includes("Loading chunk")
+    message.includes("Loading chunk") ||
+    // A swallowed preload error resolves the import to undefined, so `m.Page` then throws.
+    message.includes("Cannot read properties of undefined") ||
+    message.includes("undefined is not an object")
   );
 }
 
@@ -57,7 +60,10 @@ export function lazyWithRetry<T extends ComponentType<any>>(
 ): LazyExoticComponent<T> {
   return lazy(async () => {
     try {
-      return await factory();
+      const mod = await factory();
+      // A missing export means the chunk came from an older deploy: treat it like a failed load.
+      if (!mod || mod.default === undefined) throw new Error("Failed to fetch dynamically imported module: missing export");
+      return mod;
     } catch (error) {
       if (isChunkLoadError(error)) {
         const reloaded = reloadPageForNewDeploy();
