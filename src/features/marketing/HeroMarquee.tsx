@@ -33,7 +33,7 @@ const MARQUEE_ITEMS: MarqueeItem[] = [
   {
     icon: Banknote,
     title: "Paid to your bank or UPI",
-    tag: "Within 24h",
+    tag: "Within 48h",
   },
   {
     icon: CheckCircle2,

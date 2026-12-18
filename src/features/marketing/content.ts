@@ -29,19 +29,19 @@ export interface Step {
 export const STEPS: Step[] = [
   {
     title: "Create your account",
-    body: "Use passwordless email access, confirm that you are 18 or older, add your skills and one work sample, and accept our terms.",
+    body: "Use passwordless email access, confirm that you are 18 or older, and tell us which disciplines you can genuinely deliver.",
   },
   {
     title: "Complete verification",
-    body: "Upload your PAN card, a government-issued photo ID, and your bank or UPI details. You can explore your dashboard right away, and verification clears you for offers.",
+    body: "Share the identity and payout details required for safe payments. Verification can be reviewed while you explore your account, but it must be complete before payout.",
   },
   {
     title: "Receive an assigned offer",
-    body: "A supervisor sends you a specific project with its redacted brief, deadline, workspace and fixed INR payout from the 33% doer pool. No bidding or proposals.",
+    body: "A supervisor sends you a specific project with its scope, deadline, workspace and agreed doer payout. There is no public task pool, bidding or proposal race.",
   },
   {
     title: "Deliver through review",
-    body: "Work in the company workspace, speak with your supervisor, submit for quality review, and receive payout within 24 hours of approval.",
+    body: "Work in the company workspace, speak with your supervisor, submit for quality review, and receive payout only after the approval gate clears.",
   },
 ];
 
@@ -72,8 +72,8 @@ export const DIFFERENCES: Difference[] = [
     body: "You do not bill anyone. When the project is approved, your pay is sent to the account you registered.",
   },
   {
-    title: "Levels open better briefs",
-    body: "Completing projects with strong ratings moves you up the levels, unlocking earlier priority on complex offers.",
+    title: "Your share grows",
+    body: "Good, steady work moves you up the levels. Higher levels can get better offers.",
   },
 ];
 
@@ -86,47 +86,47 @@ export const FAQS: Faq[] = [
   {
     question: "When do I get paid?",
     answer:
-      "Within 24 hours of client approval after your supervisor clears the work. If the client does not reply within 14 days after delivery, your supervisor releases the payout anyway. Your earnings page lists gross, TDS, and net on every payout.",
+      "After your supervisor has checked the work and the client has approved it. If the client does not reply, a set waiting period ends and the pay can still be released. Your earnings page lists every payout with its receipt.",
   },
   {
     question: "How much does a project pay?",
     answer:
-      "Each offer shows your fixed INR pay before tax from the 33% project doer pool before you accept. There is no category rate list, because pay depends on the work, complexity and deadline.",
+      "Each offer shows your pay before you accept. There is no fixed rate list, because pay depends on the work, the deadline and your level.",
   },
   {
     question: "How does the money reach me?",
     answer:
-      "In INR via RazorpayX by UPI or bank transfer to the verified account you registered. Every payout record shows gross amount, Section 194J TDS (10% over ₹50,000 in a financial year), net payout and bank reference.",
+      "By UPI or bank transfer (NEFT) to the account you registered. Each payout comes with a receipt you can check.",
   },
   {
     question: "How do projects reach me?",
     answer:
-      "A supervisor picks verified doers whose skills fit the project and sends them an offer (or posts eligible fallback listings). There is no client browsing, no bidding and no searching for clients.",
+      "A supervisor picks doers whose skills fit the project and sends them the offer. There is no public job list, no bidding and no searching for clients.",
   },
   {
     question: "Can I work on several projects at once?",
     answer:
-      "Yes, up to 3 active projects at once, so quality stays high. When your 3 slots are full, your status flips to Busy until one finishes.",
+      "Yes, up to a limit, so quality stays good. Your dashboard shows the limit. When your slots are full, you cannot take a new offer until one finishes.",
   },
   {
     question: "Do I talk to the client?",
     answer:
-      "No. You talk to your supervisor. The client only sees your discipline label, never your name, location, or payout.",
+      "No. You talk to your supervisor. The client only sees the kind of work, not your name or details.",
   },
   {
     question: "What do you need to verify me?",
     answer:
-      "Your PAN card, a government-issued photo identity document (such as Aadhaar, passport, driving licence or voter ID), and your Indian bank account or UPI details. Uploaded ID documents are deleted within 30 days of verification, and only a one-way PAN hash is kept as explained in the Privacy Policy.",
+      "A government photo ID, a photo of you and your payout details. A PAN may be needed for tax. The Privacy Policy explains what we collect and how long we keep it.",
   },
   {
     question: "What work is not allowed?",
     answer:
-      "We do not take coursework, essays, dissertations, exams or graded assignments. We also do not take cybersecurity testing, impersonation, copied work, fabricated data or anything illegal. Ask support if a brief looks wrong.",
+      "We do not take coursework, essays, dissertations, exams or graded assignments. We also do not take impersonation, copied work, made-up data, hacking without permission or anything illegal. Ask support if a brief looks wrong.",
   },
   {
     question: "What happens if my work needs changes?",
     answer:
-      "Your supervisor tells you what to change, and you revise it inside the agreed brief. Anything beyond the original brief must be agreed with your supervisor in writing first.",
+      "Your supervisor tells you what to change, and you fix it within the agreed work. Anything extra must be agreed with your supervisor first.",
   },
 ];
 
@@ -139,29 +139,10 @@ export interface Testimonial {
 
 export const TESTIMONIALS: Testimonial[] = [];
 
-const metaEnv = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
-
 export const CONTACT = {
-  brand: "Dolancer",
-  operator: "Assign Experts Private Limited",
-  email: "support@dolancer.com",
-  grievanceEmail: "grievance@assignexperts.in",
-  whatsapp: (metaEnv.VITE_WHATSAPP_NUMBER ?? "").trim(),
+  email: "support@dolancer.in",
+  grievanceEmail: "grievance@dolancer.in",
   hours: "24 hours a day, 7 days a week",
-  company: "Assign Experts Private Limited",
-  address: (metaEnv.VITE_COMPANY_ADDRESS ?? "").trim(),
-  cin: (metaEnv.VITE_COMPANY_CIN ?? "").trim(),
-  /** PRD §23: "the courts of [city], Punjab". The city comes from config; without it, Punjab alone. */
-  jurisdiction: (metaEnv.VITE_JURISDICTION_CITY ?? "").trim()
-    ? `${(metaEnv.VITE_JURISDICTION_CITY ?? "").trim()}, Punjab, India`
-    : "Punjab, India",
+  company: "Dolancer",
+  jurisdiction: "India",
 } as const;
-
-/**
- * "Assign Experts Private Limited, <address> (CIN: <cin>)", leaving out any part that
- * is not configured, so legal text never shows an empty "(CIN: )".
- */
-export function operatorLine(contact: { operator: string; address: string; cin: string } = CONTACT): string {
-  const withAddress = contact.address ? `${contact.operator}, ${contact.address}` : contact.operator;
-  return contact.cin ? `${withAddress} (CIN: ${contact.cin})` : withAddress;
-}

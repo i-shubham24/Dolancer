@@ -1,4 +1,18 @@
-import { CONTACT, operatorLine } from "./content";
+import { CONTACT } from "./content";
+
+/**
+ * The legal documents bundled with the app.
+ *
+ * Each one describes how the product actually behaves: supervisor-routed private
+ * offers, a fixed doer payout, anonymity in both directions, and release of money
+ * only after the approval gate. Change the product and the matching section here
+ * has to change with it.
+ *
+ * Two copy rules bite hardest in this file, and check:copy enforces both: the money
+ * held before release sits in a company account and is never described with the
+ * regulated-holding word, and there are no em dashes.
+ */
+
 import { LEGAL_PAGES, isLegalKind, type LegalKind } from "./legal-pages";
 
 export { LEGAL_PAGES, isLegalKind, type LegalKind };
@@ -11,310 +25,428 @@ export interface LegalDocument {
   effectiveAt: string | null;
 }
 
-const VERSION = "dolancer-tos-2026-12";
-const EFFECTIVE_AT = "2026-12-15T00:00:00.000Z";
-const PRIVACY_VERSION = "dolancer-privacy-2026-12";
-const PRIVACY_EFFECTIVE_AT = "2026-12-15T00:00:00.000Z";
-const OPERATOR = operatorLine();
-/** A sentence only when the WhatsApp number is configured; never "WhatsApp: ." */
-const WHATSAPP_SENTENCE = CONTACT.whatsapp ? ` WhatsApp: ${CONTACT.whatsapp}.` : "";
+
+// "draft" stays in the version until counsel has signed the text off.
+const VERSION = "draft-2026-10-11";
+const EFFECTIVE_AT = "2026-10-11T00:00:00.000Z";
+// The privacy policy changed on its own, to cover the new verification steps and
+// what the app now keeps in the browser.
+const PRIVACY_VERSION = "draft-2026-10-14";
+const PRIVACY_EFFECTIVE_AT = "2026-10-14T00:00:00.000Z";
+const OPERATOR = `${CONTACT.company}, ${CONTACT.jurisdiction}`;
 
 const TERMS = `# In short
 
-- Dolancer is operated by ${CONTACT.operator} ("we", "us"). You receive private project offers through a supervisor. You do not bid, and you do not contact clients directly.
-- Every offer shows the redacted brief, deadline and your fixed INR payout before you accept. You decide whether to accept any offer.
-- You work in the company-owned workspace provided by your supervisor, never in personal accounts.
-- Payouts are released within 24 hours of client approval, or by your supervisor after 14 days if the client does not respond after delivery. Tax deducted under Section 194J is itemised separately.
-- You assign all intellectual property rights in project deliverables to ${CONTACT.operator} from creation.
-- You work as an independent contractor, not as an employee.
+- Dolancer sends you project offers through a supervisor. You do not bid, and you do not deal with the client.
+- Every offer shows the work, the deadline and your payout before you accept. You are free to leave any offer.
+- Once you accept, you do the work yourself, on time and inside the agreed scope.
+- You are paid after the work clears review and approval. Any tax the law requires is deducted and shown to you.
+- You work as an independent professional, not as an employee.
 
 The sections below are the full terms.
 
 # 1. Who we are and what these terms cover
 
-Dolancer (${CONTACT.brand}) is operated by ${OPERATOR}. By creating a Dolancer account you agree to these Terms of Service and to our Privacy Policy, Allowed Work rules, Payouts and Tax policy and Grievances process.
+Dolancer is a managed work service operated by ${OPERATOR} ("Dolancer", "we", "us"). These terms apply to anyone who creates a Dolancer account to take on project work (a "doer", "you").
+
+By creating an account you agree to these terms and to the Privacy Policy, the Allowed Work rules, the Payouts and Tax policy and the Grievances process, which form part of them.
 
 # 2. How Dolancer works
 
-Clients submit projects through AssignX. We source, price and manage every project. A supervisor reviews the scope, sets your fixed INR payout (drawn from the 33% project doer pool), and sends the project as an offer to verified doers whose skills match it. You do not bid, you do not negotiate with clients, and you do not find your own clients here.
+Clients bring projects to us. A supervisor on our team confirms the scope, sets the deadline and the doer payout, and sends the project as a private offer to doers whose verified skills fit it. Dolancer is not an open marketplace. There is no bidding, no proposal writing and no public list of clients.
 
-You work with your supervisor only. Clients see only a discipline label, never your name, location, level, payout or verification documents. You never receive the client's identity or the client's price.
+You work with your supervisor only. The client does not receive your name, contact details or verification documents through the normal workflow. In the same way, you do not receive the client's identity or the price the client pays.
 
 # 3. Who can join
 
-- You must be at least 18 years old and legally able to enter a contract.
-- You must provide accurate and current information about yourself and your abilities.
-- You may hold only one Dolancer account, in your own name.
+- You must be at least 18 years old and legally able to enter a contract where you live.
+- You may hold one account, in your own name, with accurate and current information.
+- You choose your country when you set up your account. It sets your currency, tax handling and time zone, and you cannot change it yourself afterwards. Contact support if it was set wrongly.
 
-We may refuse, suspend or remove an account where needed for safety, fraud prevention, legal compliance or quality, or for breaching these terms.
+We may refuse, suspend or close an account where that is needed for safety, fraud prevention, legal compliance or quality, or because these terms were broken.
 
 # 4. Signing in and keeping your account safe
 
-You sign in with a one-time code sent to your email address (and optional authenticator verification where enabled). You are responsible for keeping your email and device secure and must tell us immediately if you suspect unauthorised access.
+You sign in with a one-time code or link sent to your email address. There is no password to remember, so the security of your email account is the security of your Dolancer account. You are responsible for activity on your account. Tell us at once if you think someone else has access to it.
 
 # 5. Verification before you earn
 
-You can explore your dashboard right after signing up. Before you can receive project offers or be paid, you must verify your identity by providing:
+You can explore your account before you are verified. You cannot accept an offer or receive a payout until the readiness steps shown in your dashboard are complete, such as identity verification, payout details and your skill selection.
 
-- Your PAN card.
-- A government-issued photo identity document (such as Aadhaar, passport, driving licence or voter ID).
-- Your verified Indian bank account or UPI payout details in your own name.
+Verification needs a government photo identity document, a photo of you and the UPI ID or bank account where you want to be paid. Everything you submit must belong to you and be genuine, current and readable. Being verified does not guarantee that offers will be sent to you.
 
-Everything you submit must belong to you, be genuine, and be readable. Verification does not guarantee a minimum volume of offers.
+# 6. Offers
 
-# 6. Offers and active project limit
-
-- Each offer states the discipline, sub-category, redacted brief, attachments, deadline, supervisor first name and your fixed INR payout before TDS.
-- Accepting any offer is always your choice. Each time you accept an offer (direct offer or open pool), you reconfirm these confidentiality and intellectual property terms for that project.
-- Unaccepted direct offers expire after 2 hours and may be withdrawn or offered to another doer.
-- You may hold at most 3 active projects at any time. When all 3 slots are full, your availability switches to Busy automatically until an active project finishes.
-- You may set your availability to Busy or Away at any time to manage or pause incoming offers.
+- An offer is private to you. It shows the category, the brief, the deadline and your payout before tax.
+- You can accept an offer or leave it. Accepting is your decision every time.
+- Until you accept, an offer can be withdrawn, can expire or can be given to another doer.
+- The number of projects you can hold at once is limited. The current limit is shown in your dashboard. When your slots are full you cannot accept a new offer until one finishes.
+- You can turn your availability off at any time to stop receiving offers.
+- You must not pass an offer to another person, share it or subcontract it without our written permission.
 
 # 7. Doing the work
 
-- Perform the work yourself. Do not subcontract or share offers or files.
-- Perform all work inside the company-owned workspace shared by your supervisor. Do not create or store client project files in personal accounts, because personal metadata can expose your identity.
-- You may not mark work started until your supervisor provides the working workspace link (and completes any training module specifically required for that project).
-- Keep all project communication inside the internal supervisor-doer thread. Files dropped in chat are not final submissions; submit completed work through the project page.
-- Work outside the original brief requires your supervisor's written agreement first.
+When you accept an offer you agree to deliver the stated scope by the stated deadline.
 
-# 8. Review, revisions, delivery and approval
+- Do the work yourself.
+- Work in the company workspace your supervisor shares, such as a document, design file or repository, and not in a personal account. Work starts once that link appears on the project.
+- Keep project conversation in the project chat with your supervisor. A file sent in chat is not a submission. Submit from the project page.
+- Raise anything unclear early. Work outside the accepted scope needs your supervisor's written agreement before you start it.
+- Use only material, software and assets you have the right to use for the project.
 
-Your supervisor checks every submission against the brief before delivery. If changes are needed within the original brief, you revise and resubmit through the project workbench.
+# 8. Review, changes and approval
 
-Once your supervisor approves and delivers the work to the client:
+Your supervisor reviews what you submit for completeness, quality, originality and fit with the brief. If changes are needed inside the accepted scope, you revise and resubmit within a reasonable time.
 
-- Payout is released within 24 hours of client approval.
-- If a client does not respond after delivery, your supervisor releases your payout after 14 days.
+Once your supervisor clears the work it is delivered to the client. The project is approved when the client approves it or when the approval period ends without a response. Supervisor clearance on its own does not release a payout.
 
-If a client is refunded because work you delivered was substantially deficient, your payout for that project may be reduced or withheld. You will be told the reason in writing and given an opportunity to respond.
+If a project is cancelled after you delivered work that met the brief, you are still paid for that work. If it is cancelled before you finish, your supervisor will tell you what happens next and what is due for the work already done.
 
-# 9. Earnings and tax
+# 9. Payout and tax
 
-All payouts are made in INR to your verified Indian bank account or UPI ID via RazorpayX. Each offer states your fixed gross payout before tax. Your share comes from the 33% project doer pool, agreed before you accept.
+Your payout for a project is the amount shown in the offer you accepted, less any tax the law requires us to withhold. It is released after approval to the payout account you registered. The Payouts and Tax policy sets out the timing, holds, tax and corrections in full.
 
-Where required by Indian law, we deduct tax at source (including Section 194J TDS at 10% once cumulative payments in a financial year exceed ₹50,000) and provide quarterly TDS certificates and annual financial-year statements showing gross payout, TDS withheld and net payout separately.
+# 10. Quality ratings and levels
 
-# 10. Levels and ratings
-
-Your level (Level 1, Level 2 or Level 3) depends on your completed projects and average ratings from clients and supervisors (Level 2 requires 10 completed projects and a 4.0 average rating; Level 3 requires 30 completed projects and a 4.0 average rating). Levels unlock priority on offers and complex briefs. Quality drops below standard (for example under 3.5 across the last 10 projects) may trigger a level review or reduction.
+Supervisors rate delivered work. Your ratings feed your level, and your level can affect which offers reach you and how early. Levels can move up or down as your record changes. You must not try to influence a rating by any means other than the quality of your work.
 
 # 11. Referrals
 
-You earn the referral cash bonus displayed on your Referrals page (configured between ₹100 and ₹200) when someone you invite joins with your code, completes verification, and has their first project approved. Bonuses credit to your available balance, pay out with your next payout, and count toward cumulative financial-year earnings and TDS. Self-referrals and duplicate accounts (matched by phone, PAN hash, bank details or device fingerprint) are rejected.
+If someone joins with your invite code and has their first project approved, you earn the referral bonus shown on your referral page at that time. The bonus is credited to your balance, paid with your next payout and treated as earnings for tax.
 
-# 12. Your relationship with us
+A bonus gained through fake accounts, self-referral or any misuse will be cancelled. We may change or end the referral programme. A bonus already earned stays payable.
 
-You are an independent contractor, not an employee, agent or partner of ${CONTACT.operator}. You choose whether to accept any offer and choose your own working hours and equipment. You are responsible for your own tax filings and compliance.
+# 12. Your relationship with Dolancer
 
-# 13. Confidentiality and anonymity
+You are an independent professional. Nothing in these terms makes you an employee, agent or partner of Dolancer. You decide which offers to accept, and where, when and with what tools you work. You are responsible for your own taxes, registrations, equipment and insurance. Dolancer does not promise any minimum amount of work or income.
 
-Everything you view on Dolancer, including project briefs, attachments, workspaces and messages, is strictly confidential during and after your work.
+# 13. Confidentiality and identity protection
 
-Clients see you only by your discipline label. You must never disclose your name, location, contact details, education, experience level, payout or the fact that you work through Dolancer to any client, nor attempt to identify or contact a client off-platform. Chat messages are automatically screened by AI for contact details and identity reveals and reviewed by a human supervisor when flagged. Breaching anonymity or moving work off-platform is grounds for immediate removal.
+Keep every brief, file, working link and message confidential, during the project and after it. Do not try to identify or contact a client or another doer. Do not put your own contact details in project chat or in a deliverable. If a brief or a file reveals who the client is, tell your supervisor and do not use that information.
 
-# 14. Intellectual property
+Project messages may be checked, including by automated means, for contact details and identity information. Do not place identity documents, payment secrets or unnecessary personal data in project chat. No online service can promise absolute security.
 
-You retain ownership of pre-existing general tools and methods you owned independently before the project.
+# 14. Ownership of the work
 
-You assign to ${CONTACT.operator} all intellectual property rights in everything you create for a project, with effect from creation and in exchange for the payment due for that project. You waive any moral rights in that work to the extent permitted by law. You warrant that everything you deliver is original work created by you, that you have full authority to assign it, and that it does not infringe third-party rights. You may not display or publish project deliverables in a public portfolio without our prior written permission.
+You keep ownership of your existing materials, methods and tools. When the payout for a project is released, you transfer the rights in the final deliverables that the accepted offer states. You must not include third-party material unless you have the right to use and transfer it for that purpose.
 
-# 15. Prohibited conduct
+You must not show project work in a portfolio or in public unless your supervisor confirms in writing that you may.
 
-- Taking on academic, coursework, examination or unauthorised security-testing work prohibited by Allowed Work.
-- Contacting or attempting to identify clients, or moving work or payments outside Dolancer.
-- Submitting plagiarised or fabricated work, holding duplicate accounts, or misrepresenting identity or abilities.
-- Manipulating ratings, referrals, payouts or interfering with platform security.
+# 15. Things you must not do
 
-# 16. Suspension and removal
+- Take on work that the Allowed Work rules prohibit.
+- Go around your supervisor, or deal with a client outside Dolancer.
+- Submit work that is not your own, or misstate how it was produced.
+- Hold more than one account, or let another person use yours.
+- Manipulate ratings, progress, referral or payout records.
+- Probe, scrape, overload or interfere with the platform or its security.
+- Harass, threaten or discriminate against anyone you deal with through Dolancer.
 
-We may suspend an account (leaving the dashboard read-only without new offers while existing work concludes under supervisor direction) or permanently remove it for breaching these terms. If we remove an account, we still pay any cleared, undisputed balance owed to you. We retain an irreversible one-way hash of your PAN indefinitely so a removed account cannot re-register.
+# 16. Suspension and closing your account
 
-You may ask support to close your account once active commitments are completed or handed back. Sections on confidentiality, intellectual property, tax, disputes and liability survive closure.
+We may pause offers, hold a payout while we look into a concern, suspend an account or close it where these terms are broken, where fraud is suspected, where deadlines or quality fail repeatedly, or where the law requires it. Where we can, we will tell you the reason.
 
-# 17. Liability limits
+You can ask support to close your account. Projects you have accepted must be finished or handed back first. Work that was completed and approved before closure stays payable, subject to the usual verification, review and tax checks. The sections on confidentiality, ownership, payment and disputes continue after an account closes.
 
-We operate Dolancer with reasonable skill and care. To the extent permitted by law, ${CONTACT.operator} is not liable for indirect or consequential loss, and our total liability for any project is limited to the payout due for that project.
+# 17. Changes to the service
 
-# 18. Governing law and contact
+Dolancer may change, pause or become unavailable for maintenance, safety, legal or operational reasons. We do not promise uninterrupted access or any number of offers.
 
-These terms are governed by the laws of India, and the courts of ${CONTACT.jurisdiction} have jurisdiction. Support: ${CONTACT.email} (${CONTACT.hours}).${WHATSAPP_SENTENCE} Grievances: ${CONTACT.grievanceEmail}.`;
+# 18. Responsibility and limits
+
+You are responsible for loss caused by your breach of these terms, including a claim that work you delivered was copied or used material you had no right to use.
+
+To the extent the law allows, Dolancer is not liable for indirect loss, lost profit or lost opportunity. Our total liability to you in connection with a project is limited to the unpaid payout for that project. Nothing in these terms limits a liability that the law does not allow to be limited.
+
+# 19. Changes to these terms
+
+We may update these terms. Each version is published with its version label and effective date. We will tell you in the app or by email before a change that materially affects you takes effect. Using Dolancer after that date means you accept the new version.
+
+# 20. Law and disputes
+
+Contact support first. If the matter is not resolved, use the Grievances process. These terms are governed by the laws of India. Subject to that process, the courts with jurisdiction in ${CONTACT.jurisdiction} will hear any dispute.
+
+# 21. Contact
+
+Dolancer is operated by ${OPERATOR}. Support: ${CONTACT.email}, open ${CONTACT.hours}. Grievances: ${CONTACT.grievanceEmail}.`;
 
 const PRIVACY = `# In short
 
-- Dolancer is operated by ${CONTACT.operator}. We collect only what we need to run your account, verify your identity, assign work and pay you in INR.
-- Clients never see your name, contact details, level, location, payout or identity documents.
-- Verification documents are encrypted at rest and deleted within 30 days of verification. Only an irreversible one-way PAN hash is kept to stop removed accounts from re-registering.
-- Chat messages are automatically screened by AI and reviewed by a human supervisor when flagged.
-- Under India's Digital Personal Data Protection Act 2023 (DPDP Act), you may access, correct, erase or raise grievances about your data at ${CONTACT.email} or ${CONTACT.grievanceEmail}.
+- We collect what we need to run your account, verify you, send you work and pay you.
+- A client never receives your name, contact details or identity documents through the normal workflow.
+- Identity documents are stored encrypted and deleted once your identity is confirmed.
+- We do not sell your data, and this site runs no advertising or analytics trackers.
+- You can ask to see, correct or delete your data by writing to ${CONTACT.email}.
 
 The sections below are the full policy.
 
 # 1. Who is responsible
 
-Dolancer is operated by ${OPERATOR}, which acts as Data Fiduciary for personal data collected on Dolancer. Privacy contact: ${CONTACT.email}. Grievance officer: ${CONTACT.grievanceEmail}.
+Dolancer is operated by ${OPERATOR}, which decides how the personal data described here is used. Privacy questions: ${CONTACT.email}. Grievances: ${CONTACT.grievanceEmail}.
 
 # 2. What we collect
 
-- Account details: full name, email address, phone number (and WhatsApp number), date of birth (to enforce the 18+ age gate), timezone and country.
-- Professional profile: selected work fields, sub-categories, years of experience, experience tier, portfolio links/files and availability.
-- Verification documents: your PAN card number and image, plus a government-issued photo identity document (Aadhaar, passport, driving licence or voter ID).
-- Payout details: your Indian bank account holder name, masked account details and IFSC code, or UPI ID, verified to match your profile name.
-- Work records: offers received, accepted/declined actions, workspace assignments, stage notes, submissions, quality reviews and client/supervisor ratings.
-- Communications: internal messages with supervisors/co-doers and support tickets.
-- Technical & usage data: device/browser metadata, IP address, security events and privacy-safe product analytics events (never containing project briefs, file names or chat text).
+- Account: your email address, sign-in records and security events.
+- Profile: your full name, mobile (WhatsApp) number, country, confirmation that you are 18 or older, the skills you select, your availability, ratings and level.
+- Verification: a photo of you, a photo of your PAN card, your PAN where the law needs it, and your payout details: the account holder name, bank account number and IFSC code (or a UPI ID if you added one before). The account holder name has to match the name on your profile and PAN card, so payouts reach the person who did the work.
+- Work: the offers sent to you, messages from supervisors about new work, the projects you accept, working links, progress, submissions, files, review outcomes and your project chat with your supervisor, including attachments.
+- Money: payouts, tax withheld, referral bonuses and the ledger behind your earnings page.
+- Referrals: your invite code, and the people who joined with it.
+- Support: tickets and emails you send us.
+- Technical: device and browser details, IP address, and logs of errors and security events.
 
-# 3. How we use your data
+# 3. Why we use it
 
-- Creating, securing and managing your doer account and confirming you are 18 or older.
-- Reviewing your identity verification and holding payouts until verified.
-- Matching you with offers, overseeing delivery, calculating your level and running quality assurance.
-- Disbursing payouts via RazorpayX, withholding Section 194J TDS and issuing quarterly TDS certificates and annual statements.
-- Preventing fraud, duplicate referrals and re-registration of removed accounts.
-- Operating support, audit logs and complying with Indian tax and accounting law.
+We use this information to create and secure your account, confirm your age and identity, match offers to your skills, run projects, review work, pay you, withhold and report tax as the law requires, prevent fraud and abuse, answer support requests, keep the service reliable and meet our legal duties.
 
-We never sell your personal data and never use your verification documents for advertising.
+We do not use identity documents to build a public profile, and we do not use your data for advertising.
 
-# 4. What clients and supervisors see
+# 4. What supervisors and clients see
 
-Supervisors, QQD and Support operators see only what their role requires to assign work, moderate flagged messages, verify identity, handle tickets and disburse payouts.
+Supervisors and authorised Dolancer staff see what they need to route, review and support your work. Access is limited by role, and you can read only your own records.
 
-Clients never see your name, email, phone, location, experience level, payout amount or verification documents. Clients see only your discipline label (for example, Design Expert) and the deliverables cleared by your supervisor.
+A client receives the finished work and a discipline label. A client does not receive your name, contact details or verification documents through the normal workflow.
 
-Messages in project chat are automatically screened by an AI system for contact details and identity reveals. Flagged messages are held and reviewed by a human supervisor before any delivery decision is made.
+Project chat is between you and your supervisor. Messages may be checked, including by automated means, for contact details and identity information, because the service depends on neither side being identified to the other.
 
-# 5. Identity verification documents & PAN hash
+If you joined with someone's invite code, that person can see your name and how far you have got (joined, verified, or bonus earned), so they know when their referral bonus is due. They do not see anything else about you.
 
-Uploaded PAN and government photo ID files are encrypted at rest under random identifiers and cannot be read back through public URLs. Raw verification documents are permanently deleted within 30 days after your verification completes.
+# 5. Identity documents and payout details
 
-We retain an irreversible one-way cryptographic hash of your PAN indefinitely for one purpose only: preventing an account removed for serious misconduct from re-registering. Your PAN cannot be reconstructed from the hash. Full bank account numbers and VPAs are tokenised with our payouts provider (RazorpayX) and never stored in raw form.
+Identity documents are stored encrypted under a random reference, never under your name. They are deleted once your identity is confirmed. Only an irreversible hash is kept afterwards, solely to stop a removed account from signing up again. The original document cannot be rebuilt from it.
 
-# 6. Service providers & processors
+Your full bank account number is not stored by Dolancer. It is exchanged for a token with our payments provider, and we keep only a masked version so you can recognise the account.
 
-We share data strictly under contract with providers needed to operate Dolancer: cloud infrastructure and encrypted object storage, RazorpayX for payouts, Resend for transactional emails, Cloudflare Turnstile for bot protection, Anthropic Claude for automated message screening, and separate-property privacy-safe product analytics (with zero PII and zero session recording on authenticated pages). Cross-border processing by providers uses legally required safeguards.
+# 6. Who we share it with
 
-# 7. Browser storage & analytics
+We share personal data only with providers that help us run the service, and only as far as each task needs:
 
-We keep authentication handling strict, minimise browser storage to UI state (such as drafts, read timestamps and collapsed sidebar state), and never store task briefs or chat messages in analytics. Session recording is never enabled inside authenticated Dolancer screens. Separate Dolancer analytics track non-PII funnel events (such as signup completion, verification submission, offers and payouts) solely to improve reliability and onboarding.
+- Managed cloud infrastructure, for the application server, database, authentication and encrypted file storage.
+- Vercel, for hosting this website.
+- Cloudflare Turnstile, where enabled, to tell people from bots at sign-in and on support forms.
+- Google Fonts, which delivers the typeface and so receives your IP address.
+- Unsplash, which serves some photos on the home page and so receives your IP address.
+- Our payments provider, to verify payout accounts and send payouts.
+- Our email provider, to send sign-in codes and service messages.
 
-# 8. Retention periods
+We may also disclose information to an authority, court or professional adviser where the law requires it, to protect someone's safety or rights, or as part of a business transfer. We never sell personal data.
 
-- Account details: life of account plus 30 days after deletion request.
-- Verification documents: deleted within 30 days of verification.
-- PAN one-way hash: indefinite (anti-misconduct re-registration control).
-- Project work, deliverables & chat logs: 3 years from project completion for quality and dispute resolution.
-- Payment, payout, invoice & TDS records: 8 years as required under Indian tax and accounting law.
-- Security logs & IP/device data: 12 months; audit logs: indefinite; pseudonymised product analytics: 24 months.
+# 7. Cookies and browser storage
 
-# 9. Your rights under the DPDP Act 2023
+This site does not use advertising or analytics cookies. It stores some data in your browser so the app works and remembers things for you:
 
-You have the right to request access to your data, correction of inaccurate data, erasure (where not overridden by statutory 8-year tax retention or audit duties), withdrawal of consent and grievance redressal. Contact ${CONTACT.email}, or escalate unresolved matters to our grievance officer at ${CONTACT.grievanceEmail}.
+- Your sign-in session, which is cleared when you close the tab.
+- Interface preferences, such as the sidebar state and which dashboard tab you last opened.
+- Things kept on this device only: message drafts, reminders, your work timer, which chats you have read, skills you add yourself, your setup progress and a few offer settings.
 
-# 10. Children
+The items kept on this device are not sent to us, and they are removed when you sign out. The bot check may set its own storage to do its job. Blocking browser storage will stop sign-in from working.
 
-Dolancer is strictly for individuals aged 18 and over. Accounts discovered to belong to minors are closed and data removed.
+If we add analytics later, we will update this policy first and ask for consent where the law requires it.
 
-# 11. Contact
+# 8. How long we keep it
 
-Operator: ${OPERATOR}. Support: ${CONTACT.email}. Grievance officer: ${CONTACT.grievanceEmail}.`;
+- Identity documents: until your identity is confirmed, then deleted as described in section 5.
+- Account and profile: for as long as your account is open.
+- Projects, submissions and project chat: while your account is open, and afterwards for as long as they are needed to handle disputes, quality questions and legal claims.
+- Payout, tax and ledger records: for the period that tax and accounting law requires.
+- Support tickets: for as long as they are needed to resolve the matter and keep a record of it.
+
+When a period ends we delete the data or make it anonymous.
+
+# 9. Security
+
+We use role-based access, least-privilege service credentials, encrypted connections, restricted storage and audit logs. No service is completely secure. If an incident affects your personal data we will assess it and give the notices the law requires.
+
+# 10. Your choices and rights
+
+Depending on the law that applies to you, you can ask us to show you the personal data we hold, correct it, delete it or stop using it, and you can withdraw a consent you gave. You can also close your account.
+
+Write to ${CONTACT.email} from your account email and say what you are asking for. We may need to confirm your identity first. We may keep information that the law, security, accounting or an open dispute requires us to keep. If you are unhappy with our answer, use the Grievances process. You may also complain to the data protection authority that covers you.
+
+# 11. Children
+
+Dolancer is for adults. We do not knowingly open an account for anyone under 18. If you believe a minor has given us information, contact us so we can remove it.
+
+# 12. Processing outside your country
+
+Some of our providers process data outside the country you live in. Where that happens we rely on the safeguards the law requires for that transfer.
+
+# 13. Changes and contact
+
+We will update this policy when our use of data changes or when the law requires it, and publish the new version with its effective date. Dolancer is operated by ${OPERATOR}. Privacy questions: ${CONTACT.email}. Grievances: ${CONTACT.grievanceEmail}.`;
 
 const ALLOWED_WORK = `# In short
 
 - Dolancer is for honest professional work that the person paying for it is entitled to commission.
-- We do not take academic work (coursework, essays, dissertations, exams or graded assignments).
-- We do not take cybersecurity testing, system exploitation or unlawful work.
+- We do not take academic work that will be graded in someone else's name.
+- We do not take work meant to deceive people, break the law or cause harm.
 - If a brief looks wrong, stop and tell your supervisor before you do anything else.
 
 The sections below are the full rules.
 
 # 1. What Dolancer is for
 
-Offers on Dolancer cover Writing & Content, Design, Creative & Media, IT & Software, AI Agents & Automations, Marketing, Research & Business and Something Else. Every project has a redacted brief, a deadline and a fixed INR payout, and a supervisor reviews the result before delivery.
+Offers on Dolancer cover writing and content, design, creative and media work, IT and software, AI agents and automations, marketing, and research and business work. Every project has a brief, a deadline and a fixed doer payout, and a supervisor reviews the result before it is delivered.
 
 # 2. Work we do not accept
 
 Academic work and impersonation:
 
-- Coursework, essays, dissertations, theses, exams, graded assignments or anything submitted for academic credit in another person's name.
+- Coursework, essays, dissertations, theses, exams, graded assignments or anything else submitted for academic credit in another person's name.
 - Sitting a test, interview or certification as someone else.
 
-Cybersecurity and harmful work:
+Dishonest work:
 
-- Penetration testing, vulnerability scanning, accessing accounts/systems without verified authorisation, malware or tools designed to bypass security, licensing or access controls.
-- Fraud, money laundering, harassment, hate, threats, discrimination or any sexual content involving a minor.
+- Plagiarism, or passing off existing work as new.
+- Fabricated or falsified research, data, results or citations.
+- Fake reviews, testimonials, ratings, followers or engagement.
+- Forged documents, or content built to mislead the people who will read it.
 
-Dishonest or unlicensed work:
+Unlawful or harmful work:
 
-- Plagiarism, fabricated data/research/citations, fake reviews, followers or engagement, or forged documents.
-- Legal, medical, financial or tax advice requiring a statutory licence unless explicitly authorised.
+- Accessing a system, account or data without the owner's written authorisation, including unauthorised security testing.
+- Malware, or tools made to get around security, licensing or access controls.
+- Pirated or unlicensed material, or copies of protected work.
+- Fraud, money laundering or any other unlawful financial activity.
+- Harassment, hate, threats or discrimination.
+- Any sexual content involving a minor.
+- Anything illegal where the client is or where you are.
+
+Regulated advice:
+
+- Legal, medical, financial or tax advice that needs a licence, unless the work is properly authorised and the brief says so.
 
 # 3. How the work must be done
 
-- Do it yourself in the company-owned workspace. Do not subcontract or share project access.
-- Deliver original work and disclose any permitted assets accurately. Never misstate AI tool usage where restricted.
-- Keep all project conversations inside Dolancer. Never contact clients directly.
+- Do it yourself. Do not subcontract or share it.
+- Deliver original work, and use only material you have the right to use.
+- If the brief restricts the use of AI tools, follow it. Never misstate how a piece of work was produced.
+- Stay inside the brief. Agree extra work with your supervisor in writing before you start it.
+- Keep everything in the project chat and the project page. Do not contact a client, and do not arrange work or payment outside Dolancer.
 
-# 4. Reporting a brief
+# 4. If a brief looks wrong
 
-Stop immediately and message your supervisor or write to ${CONTACT.email}. Reporting an excluded brief in good faith never penalises you.`;
+Do not start, or stop if you have started. Tell your supervisor in the project chat, or write to ${CONTACT.email}. We will look at the brief and withdraw it if it breaks these rules. Reporting a doubtful brief in good faith never counts against you.
+
+# 5. If these rules are broken
+
+We may remove the work, cancel the project, withhold the payout for that work, and suspend or close the account involved. Where the law requires it, we report the matter to the authorities.`;
 
 const PAYOUTS = `# In short
 
-- Every offer states your exact fixed INR payout before tax (drawn from the 33% project doer pool) before you accept.
-- Payouts release within 24 hours of client approval, or after 14 days if a client does not reply after delivery.
-- Payouts go to your verified Indian bank account or UPI ID via RazorpayX.
-- Section 194J TDS (10% once cumulative financial-year payments cross ₹50,000) is itemised separately alongside gross and net on every payout record.
+- Your payout is fixed and shown in the offer before you accept it.
+- It is released after your supervisor clears the work and the client approval step is complete.
+- It goes to the UPI ID or bank account you registered.
+- Tax the law requires is deducted, and you always see gross, tax withheld and net as separate figures.
 
 The sections below are the full policy.
 
-# 1. Fixed payout and transparency
+# 1. Your payout amount
 
-You accept each project on a stated INR gross amount. You never negotiate with clients and never see client pricing. Traditional agency and marketplace deductions do not apply after acceptance.
+Each offer shows your payout before tax. That is the amount you are working for. It does not change after you accept unless the scope changes and your supervisor confirms a new amount in writing. You do not see the price the client pays.
 
-# 2. Timing and release rules
+# 2. When a payout is released
 
-- You mark work complete from the project workbench.
-- Your supervisor completes quality checks and delivers to the client.
-- Once the client approves, your payout is queued and executed within 24 hours.
-- If a client stays silent for 14 days after delivery, your supervisor releases your payout anyway.
+A payout moves through these steps:
 
-Note: Funds collected from clients sit in the company current account operated by ${CONTACT.operator} until release; this is a standard business current account and balances do not earn interest.
+- You submit the work from the project page.
+- Your supervisor reviews it. If changes are needed, you revise and resubmit.
+- Your supervisor clears it and it is delivered to the client.
+- The client approves it, or the approval period ends without a response.
+- The payout is released to you.
 
-# 3. Payout accounts and security holds
+Nothing is released for work that is still in review or awaiting approval. Because the time each step takes depends on the review, the client and the banking system, Dolancer does not promise a fixed number of days unless your offer states one.
 
-Payouts run in INR via RazorpayX to your registered Indian bank account or UPI ID matching your profile and PAN name. Adding or replacing a payout method requires email OTP confirmation and is subject to a 24-hour security activation wait after your first method.
+# 3. How the money reaches you
 
-# 4. Section 194J TDS & statements
+Payouts are sent by UPI or bank transfer to the payout account you registered and verified. The account must be in your own name. The methods open to you may depend on your country, which also sets your currency.
 
-Under Section 194J of the Income Tax Act, 10% TDS applies once your cumulative payments in a financial year exceed ₹50,000 (computed on your cumulative financial-year total). PAN must be verified before any payout executes. Every payout row, annual FY statement and quarterly TDS certificate shows gross payout, TDS withheld and net payout separately.
+If a payout fails, for example because the account details are wrong or your bank rejects it, we will tell you. Correct the details and we will send it again.
 
-# 5. Held or reduced payouts
+# 4. Tax
 
-We may hold or reduce a payout if identity/payout verification is incomplete, a security/fraud review is open, or a client refund results from substantially deficient work. Where a payout is held or reduced, you are told the reason and given an opportunity to respond.
+Where the law requires it, we deduct tax at source before paying you and report it to the tax authority. The rate depends on the law and on the tax details you gave us. If your PAN is missing or invalid, the law may require a higher rate.
 
-# 6. Referral bonuses
+Your earnings page shows gross payout, tax withheld and net payout as separate figures, with an itemised receipt for every payout, so you can check each one against your own records.
 
-Qualified doer referral bonuses (configured between ₹100 and ₹200) credit to your available balance after the referred doer's first project is approved, pay out with your next payout, and count toward cumulative financial-year TDS.`;
+You are responsible for your own tax returns and for any registration your earnings require. Dolancer does not give tax advice.
+
+# 5. When a payout is held
+
+We may hold a payout while any of these is unresolved:
+
+- Your identity or payout account is not yet verified.
+- A fraud, security or legal check is open.
+- The work is disputed, or we are checking it against the Allowed Work rules.
+- The law requires a hold.
+
+We will tell you the reason unless the law stops us, and release the payout once the matter is resolved.
+
+# 6. Where the money sits before release
+
+Until a payout is released, the money for a project is held by Dolancer in its own company account. Dolancer is not a bank or a trustee, and a balance shown in your account does not earn interest.
+
+# 7. Referral bonuses
+
+A referral bonus is credited to your balance when the person you invited has their first project approved. It is paid with your next payout and is treated as earnings for tax, the same as project work.
+
+# 8. Corrections
+
+If a payout is made by mistake or in the wrong amount, we may correct it, including by adjusting a later payout. A payout obtained through fraud or a serious breach of the Allowed Work rules may be recovered.
+
+# 9. Questions about a payout
+
+Start with your earnings page, where every payout is itemised. If something does not match, raise a support ticket from your account or write to ${CONTACT.email} with the project and the amount. If that does not settle it, use the Grievances process.`;
 
 const GRIEVANCE = `# In short
 
-- Start with support inside your account or at ${CONTACT.email} (${CONTACT.hours}).
-- Escalate unresolved concerns or personal data requests to our grievance officer at ${CONTACT.grievanceEmail}.
-- We acknowledge grievances within 24 hours and aim to resolve them within 15 days.
+- Start with support. Most things are solved there, and it is open ${CONTACT.hours}.
+- If support has not solved it, write to our grievance officer at ${CONTACT.grievanceEmail}.
+- We acknowledge a grievance within 24 hours and aim to resolve it within 15 days.
 
 The sections below are the full process.
 
 # 1. Step one: support
 
-Raise a ticket inside Dolancer or write to ${CONTACT.email} with your account email, project reference (if any) and what happened.${CONTACT.whatsapp ? ` WhatsApp urgent contact: ${CONTACT.whatsapp}.` : ""}
+Raise a ticket from your account, or write to ${CONTACT.email}. Give your account email, the project it concerns if there is one, and what happened. Support is open ${CONTACT.hours}.
 
-# 2. Step two: grievance officer
+# 2. Step two: the grievance officer
 
-If support has not resolved the issue, email ${CONTACT.grievanceEmail} with your account email, project/payout details, prior ticket reference and requested outcome. Never send raw identity document images by email.
+If support has not resolved the matter, or it is serious enough that it should not wait, write to ${CONTACT.grievanceEmail}. Include:
 
-# 3. Review & protection
+- Your account email.
+- The project or payout it concerns, if any.
+- What happened, and when.
+- What you have already tried with support.
+- The outcome you are asking for.
 
-An independent reviewer outside the original decision assesses the complaint, acknowledges within 24 hours and targets a written resolution within 15 days. Raising a grievance in good faith never penalises your level, ratings or offers. Unresolved legal disputes fall under the governing law of India and courts of ${CONTACT.jurisdiction}.`;
+Attach anything that helps, such as screenshots or receipts. Do not send identity documents by email.
+
+# 3. What happens next
+
+We acknowledge a grievance within 24 hours. A person who was not involved in the original decision looks at it. We aim to give you a final answer, with our reasons, within 15 days. If we need longer, we will tell you why and when to expect the answer.
+
+# 4. What you can raise
+
+- A payout that is late, held, wrong or failed.
+- A verification decision.
+- A review outcome or a quality rating you believe is unfair.
+- A suspension or the closure of your account.
+- The conduct of a supervisor or of support.
+- A brief you believe breaks the Allowed Work rules.
+- How your personal data has been used.
+
+# 5. Complaints about personal data
+
+Use the same address. You can ask what data we hold, ask us to correct or delete it, or tell us you object to how it is used. The Privacy Policy explains your rights. You may also complain to the data protection authority that covers you.
+
+# 6. Raising a grievance is safe
+
+A grievance raised in good faith does not affect the offers you receive, your level or your payouts.
+
+# 7. If you are still not satisfied
+
+You keep every remedy the law gives you. The Terms and Conditions set out the governing law and the courts that hear disputes.`;
 
 export const LOCAL_DOCUMENTS: Record<LegalKind, LegalDocument> = {
   terms: { kind: "terms", version: VERSION, title: "Terms and Conditions", effectiveAt: EFFECTIVE_AT, content: TERMS },

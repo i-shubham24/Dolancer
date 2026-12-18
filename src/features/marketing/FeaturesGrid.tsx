@@ -79,7 +79,7 @@ const STACKING_FEATURES: StackingFeature[] = [
     chips: ["Straight to bank", "No invoices", "No chasing"],
     chipClass: "bg-purple-50/80 border-purple-200/80 text-purple-950",
     metricLabel: "Payout time",
-    metricValue: "Within 24h",
+    metricValue: "Within 48h",
     metricBoxClass: "bg-purple-50/90 border-purple-200/80",
     metricValueClass: "text-purple-700",
   },

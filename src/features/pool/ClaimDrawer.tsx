@@ -267,7 +267,7 @@ export function ClaimDrawer({
                     <>
                       <p className="flex items-start gap-2 rounded-xl bg-info-bg px-3 py-2.5 text-xs font-bold text-info-ink">
                         <Info className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}, keep all details confidential, and assign all intellectual property rights in the work from creation to Assign Experts Private Limited.
+                        You agree to deliver by {due ? `${formatDayShort(due)}, ${formatTime(due)}` : "the agreed date"}, keep all details confidential, and transfer all rights in the work as set out in the doer terms.
                       </p>
                       <div className="grid grid-cols-2 gap-2.5">
                         <Button variant="outline" onClick={() => setConfirming(false)} disabled={accept.isPending}>

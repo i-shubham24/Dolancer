@@ -37,7 +37,6 @@ import { mapEarningsSummary, mapTdsCertificates } from "@/features/earnings/api"
 import { mapPayouts } from "@/features/payouts/api";
 import { mapLevel, mapPortfolio } from "@/features/profile/api";
 import { mapNotificationPreferences } from "@/features/notifications/api";
-import { operatorLine } from "@/features/marketing/content";
 
 /*
  * Chat fixtures follow the backend serializer at assignX-backend 546768d
@@ -495,10 +494,5 @@ describe("P2: planned-shape alignment", () => {
 
   it("DL-30: notification preferences read the NT-006 doer shape", () => {
     expect(mapNotificationPreferences({ inApp: { enabled: true, locked: true }, email: false, push: true })).toEqual({ emailEnabled: false, pushEnabled: true, available: true });
-  });
-
-  it("DL-25: legal operator line hides any missing company detail", () => {
-    expect(operatorLine({ operator: "Assign Experts Private Limited", address: "", cin: "" })).toBe("Assign Experts Private Limited");
-    expect(operatorLine({ operator: "Assign Experts Private Limited", address: "Mohali", cin: "U1234" })).toBe("Assign Experts Private Limited, Mohali (CIN: U1234)");
   });
 });

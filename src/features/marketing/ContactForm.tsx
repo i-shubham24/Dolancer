@@ -3,54 +3,15 @@ import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send, Check } from "lucide-react";
-import { ApiError, api } from "@/lib/api-client";
-import { CONTACT } from "./content";
-import { isDemo } from "@/lib/demo-mode";
-import { loadDemoData } from "@/lib/demo-load";
+import { api } from "@/lib/api-client";
+import { isDemo, demoRespond } from "@/lib/demo-data";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/providers/AuthProvider";
 import { toUserError } from "@/lib/user-error";
-import { openTicket, publicContactBody, TICKET_CATEGORIES } from "@/features/tickets/api";
+import { openTicket, TICKET_CATEGORIES } from "@/features/tickets/api";
 import { cleanName, cleanText } from "@/lib/input-safety";
-import { useProjects } from "@/features/work/queries";
-import { taskTitle } from "@/lib/task-title";
-
-function SignedInProjectPicker({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (nextId: string, nextTitle?: string) => void;
-}) {
-  const active = useProjects("active");
-  const closed = useProjects("closed");
-  const projects = [...(active.data ?? []), ...(closed.data ?? [])];
-  if (projects.length === 0) return null;
-  const options = [
-    { value: "", label: "No specific project" },
-    ...projects.map((p) => ({
-      value: p.projectId,
-      label: `${taskTitle(p)} (${p.id.slice(0, 8)})`,
-    })),
-  ];
-  return (
-    <div className="space-y-2">
-      <Label htmlFor="contact-project">Related project (optional)</Label>
-      <Select
-        id="contact-project"
-        value={value}
-        onChange={(nextId) => {
-          const match = projects.find((p) => p.projectId === nextId);
-          onChange(nextId, match ? taskTitle(match) : undefined);
-        }}
-        options={options}
-        className="h-auto w-full justify-between rounded-xl border border-line-card bg-surface px-4 py-[11px] text-sm font-medium shadow-soft-sm"
-      />
-    </div>
-  );
-}
 
 /**
  * Signed-in doers open an account-linked support ticket via `/api/v1/tickets`.
@@ -63,8 +24,6 @@ export function ContactForm() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [category, setCategory] = useState<string>(TICKET_CATEGORIES[0].id);
-  const [projectId, setProjectId] = useState("");
-  const [projectTitle, setProjectTitle] = useState<string | undefined>(undefined);
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [sentPublic, setSentPublic] = useState(false);
@@ -72,17 +31,10 @@ export function ContactForm() {
   const [website, setWebsite] = useState("");
 
   const ticket = useMutation({
-    mutationFn: () =>
-      openTicket({
-        subject,
-        category,
-        body: message,
-        projectId: projectId || undefined,
-        projectTitle,
-      }),
+    mutationFn: () => openTicket({ subject, category, body: message }),
     onSuccess: (ticketId) => {
       toast.success("Ticket opened. You can follow it in support.");
-      navigate(ticketId ? `/tickets/${ticketId}` : "/tickets");
+      navigate(`/tickets/${ticketId}`);
     },
     onError: (error: Error) => toast.error(toUserError(error, "Could not open the ticket. Try again.")),
   });
@@ -90,21 +42,20 @@ export function ContactForm() {
   const publicContact = useMutation({
     mutationFn: async () => {
       if (isDemo()) {
-        const { demoRespond } = await loadDemoData();
         await demoRespond(() => null);
         return;
       }
-      try {
-        await api.post("/public/contact", publicContactBody({ name, email, category, subject, message, website }), {
-          skipAuth: true,
-          skipRefresh: true,
-        });
-      } catch (cause) {
-        if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) {
-          throw new Error(`The contact form is not available yet. Please email ${CONTACT.email}.`);
-        }
-        throw cause;
-      }
+      await api.post(
+        "/public/contact",
+        {
+          name: name.trim(),
+          email: email.trim(),
+          category,
+          subject: subject.trim(),
+          message: message.trim(),
+        },
+        { skipAuth: true, skipRefresh: true },
+      );
     },
     onSuccess: () => {
       setSentPublic(true);
@@ -116,8 +67,8 @@ export function ContactForm() {
   });
 
   const ready = session
-    ? subject.trim().length >= 5 && message.trim().length >= 11
-    : name.trim().length > 1 && email.trim().length > 4 && subject.trim().length >= 5 && message.trim().length >= 11;
+    ? subject.trim().length > 3 && message.trim().length > 10
+    : name.trim().length > 1 && email.trim().length > 4 && subject.trim().length > 3 && message.trim().length > 10;
 
   const pending = ticket.isPending || publicContact.isPending;
 
@@ -195,16 +146,6 @@ export function ContactForm() {
             className="h-auto w-full justify-between rounded-xl border border-line-card bg-surface px-4 py-[11px] text-sm font-medium shadow-soft-sm"
           />
         </div>
-
-        {session ? (
-          <SignedInProjectPicker
-            value={projectId}
-            onChange={(nextId, nextTitle) => {
-              setProjectId(nextId);
-              setProjectTitle(nextTitle);
-            }}
-          />
-        ) : null}
 
         <div className="space-y-2">
           <Label htmlFor="contact-subject">Subject</Label>

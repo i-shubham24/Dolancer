@@ -194,7 +194,7 @@ function StepPanel({
           title="Tick off each part as you finish it"
           aside={
             <span className="shrink-0 rounded-full border border-primary/20 bg-primary-light px-2.5 py-0.5 text-xs font-bold tabular-nums text-info-ink">
-              {doneParts.length} of {PARTS.length} parts done
+              {Math.round((doneParts.length / PARTS.length) * 100)}% done
             </span>
           }
         />

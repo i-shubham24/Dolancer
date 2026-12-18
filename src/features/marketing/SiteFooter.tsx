@@ -71,9 +71,6 @@ export function SiteFooter() {
               </span>
             </Link>
             <p className="mt-3 text-[15px]">Get paid for what you are already good at.</p>
-            <p className="mt-1 text-[13px] text-slate-400">
-              Operated by {CONTACT.operator}.
-            </p>
 
             <div className="mt-6 flex items-center gap-1.5">
               <a href={`mailto:${CONTACT.email}`} className="-my-2 inline-block py-2 text-[15px] font-semibold text-white transition-colors hover:text-[#3b9eff]">
@@ -145,7 +142,7 @@ export function SiteFooter() {
             })}
           </nav>
           <p className="shrink-0 text-[13px]">
-            © {currentYear} {CONTACT.operator}. {CONTACT.jurisdiction}.
+            © {currentYear} {CONTACT.company}. {CONTACT.jurisdiction}.
           </p>
         </div>
       </div>

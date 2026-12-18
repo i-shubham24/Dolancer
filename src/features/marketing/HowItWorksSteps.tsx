@@ -170,11 +170,11 @@ export function HowItWorksSteps() {
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs font-semibold text-ink-2">
-                    <span>Stage note</span>
-                    <span className="font-extrabold text-ink">Final pass on the draft</span>
+                    <span>Quality check</span>
+                    <span className="font-extrabold text-ink">95% complete</span>
                   </div>
                   <div className="h-2 w-full rounded-full bg-subtle overflow-hidden">
-                    <div className="h-full w-2/3 rounded-full bg-primary" />
+                    <div className="h-full w-[95%] rounded-full bg-primary" />
                   </div>
                 </div>
 

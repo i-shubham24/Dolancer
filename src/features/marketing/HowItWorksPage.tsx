@@ -7,7 +7,6 @@ import { CategoryTags } from "./CategoryTags";
 import { HeroMarquee } from "./HeroMarquee";
 import { CurvedSectionDivider } from "@/components/stitch/CurvedSectionDivider";
 import { FaqAccordion } from "./FaqAccordion";
-import { HowMoneyWorks } from "./HowMoneyWorks";
 
 function Section({
   children,
@@ -135,10 +134,8 @@ export function HowItWorksPage() {
             <CategoryTags />
           </div>
         </div>
-        <CurvedSectionDivider variant="wave" position="bottom" fillColor="fill-[#f0f5fc]" />
+        <CurvedSectionDivider variant="wave" position="bottom" fillColor="#eef5fb" />
       </section>
-
-      <HowMoneyWorks nextFill="fill-[#eef5fb]" />
 
       <section id="faq" className="bg-[#eef5fb] py-16 fresh-section scroll-mt-16">
         <div className="fresh-container">
