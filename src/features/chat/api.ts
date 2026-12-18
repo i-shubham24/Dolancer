@@ -7,6 +7,32 @@ import type { ProjectStatus } from "@/types/database";
 
 export type BackendMessageStatus = "sent" | "in_review" | "blocked" | "sending" | "removed";
 
+/** Which thread: "client" (client, experts, coordinator) or "internal" (experts and supervisor). */
+export type ChatChannel = "client" | "internal";
+
+/** Why the composer is off (backend CH-007). */
+export type BlockedReason =
+  | "read_only"
+  | "read_only_role"
+  | "not_coordinator_yet"
+  | "coordinator_handed_over"
+  | "not_started"
+  | "no_open_ticket";
+
+export interface ChannelAccess {
+  canRead: boolean;
+  canSend: boolean;
+  blockedReason: BlockedReason | null;
+}
+
+export interface ChatMeta {
+  readOnly: boolean;
+  channels: Record<ChatChannel, ChannelAccess>;
+}
+
+/** Messages that exist only on this device: being sent, waiting for a connection, or refused. */
+export type LocalSendState = "sending" | "queued" | "failed";
+
 export interface ChatAttachment {
   id: string;
   messageId: string | null;
@@ -33,11 +59,13 @@ export interface ChatMessage {
   state?: "pending" | "delivered" | "approved" | "held" | "removed";
   heldReason?: "contact_details" | "identity_reveal" | string | null;
   attachments?: ChatAttachment[];
-}
-
-export interface SendResult {
-  state: "pending" | "delivered" | "held";
-  heldReason?: "contact_details" | "identity_reveal" | string | null;
+  channel?: ChatChannel;
+  /** Echoed back on the doer's own messages; matches an optimistic copy to the server one. */
+  clientMessageId?: string | null;
+  /** Set only on a copy that has not reached the server yet. */
+  local?: LocalSendState;
+  /** A removed own message fading out before it disappears. */
+  fading?: boolean;
 }
 
 export interface InboxThread {
@@ -89,6 +117,8 @@ interface InternalMessageDto {
   state?: ChatMessage["state"];
   heldReason?: ChatMessage["heldReason"];
   attachments?: AttachmentDto[];
+  channel?: ChatChannel;
+  clientMessageId?: string | null;
 }
 
 function normalizeState(dto: InternalMessageDto): ChatMessage["state"] {
@@ -177,7 +207,125 @@ export function mapChatMessage(projectId: string, dto: InternalMessageDto): Chat
     state: normalizeState(dto),
     heldReason: dto.heldReason ?? null,
     attachments: (dto.attachments ?? []).map((att) => mapAttachment(projectId, dto.id, att)),
+    channel: dto.channel,
+    clientMessageId: dto.clientMessageId ?? null,
   };
+}
+
+const CHANNEL_PATH: Record<ChatChannel, string> = { client: "messages", internal: "internal-messages" };
+
+interface ChatMetaDto {
+  readOnly?: boolean;
+  channels?: Partial<Record<ChatChannel, { canRead?: boolean; canSend?: boolean; blockedReason?: BlockedReason | null }>>;
+}
+
+const DEMO_META: ChatMeta = {
+  readOnly: false,
+  channels: {
+    client: { canRead: false, canSend: false, blockedReason: null },
+    internal: { canRead: true, canSend: true, blockedReason: null },
+  },
+};
+
+/** What this doer may read and send in each thread of a project (`GET /projects/:id/chat`). */
+export async function fetchChatMeta(projectId: string): Promise<ChatMeta> {
+  if (isDemo()) return DEMO_META;
+  const res = await api.get<ChatMetaDto>(`/projects/${encodeURIComponent(projectId)}/chat`);
+  const readOnly = Boolean(res?.readOnly);
+  const access = (c: ChatChannel): ChannelAccess => {
+    const raw = res?.channels?.[c];
+    const canRead = Boolean(raw?.canRead);
+    return {
+      canRead,
+      canSend: canRead && Boolean(raw?.canSend) && !readOnly,
+      blockedReason: raw?.blockedReason ?? (canRead && readOnly ? "read_only" : null),
+    };
+  };
+  return { readOnly, channels: { client: access("client"), internal: access("internal") } };
+}
+
+export const PAGE_SIZE = 50;
+
+export interface MessagePage {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+/**
+ * One page of a thread, oldest first: `GET /projects/:id/messages` (client) or
+ * `/internal-messages` (supervisor). Pass `before` (a message id) for older history.
+ */
+export async function fetchThreadPage(
+  projectId: string,
+  channel: ChatChannel,
+  before: string | null = null,
+): Promise<MessagePage> {
+  if (isDemo()) {
+    const { demo, demoRespond } = await loadDemoData();
+    return demoRespond(() => ({
+      messages: channel === "internal" ? (demo.messages[projectId] ?? []) : [],
+      nextCursor: null,
+      hasMore: false,
+    }));
+  }
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  if (before) query.set("before", before);
+  const res = await api.get<{ messages?: InternalMessageDto[]; nextCursor?: string | null; hasMore?: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/${CHANNEL_PATH[channel]}?${query.toString()}`,
+  );
+  const messages = (res?.messages ?? []).flatMap((dto) => {
+    try {
+      return dto ? [mapChatMessage(projectId, dto)] : [];
+    } catch {
+      return [];
+    }
+  });
+  return { messages, nextCursor: res?.nextCursor ?? null, hasMore: Boolean(res?.hasMore) };
+}
+
+/** Letters, digits, _ and - only, 64 max: what the backend accepts for safe retries. */
+export function newClientMessageId(): string {
+  const rand =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `cm_${rand.replace(/[^A-Za-z0-9_-]/g, "")}`.slice(0, 64);
+}
+
+/**
+ * Sends one message. Resending the same clientMessageId returns the original message
+ * instead of a duplicate, so the outbox can retry safely.
+ */
+export async function postThreadMessage(
+  projectId: string,
+  channel: ChatChannel,
+  body: string,
+  clientMessageId: string,
+  attachmentIds: string[] = [],
+): Promise<ChatMessage> {
+  if (isDemo()) {
+    const { DEMO_USER_ID, demo, demoRespond } = await loadDemoData();
+    return demoRespond((): ChatMessage => {
+      const message: ChatMessage = {
+        id: clientMessageId,
+        authorId: DEMO_USER_ID,
+        isOwn: true,
+        body: body.trim(),
+        createdAt: new Date().toISOString(),
+        state: "delivered",
+        channel,
+        clientMessageId,
+      };
+      (demo.messages[projectId] ??= []).push(message);
+      return message;
+    });
+  }
+  const dto = await api.post<InternalMessageDto>(
+    `/projects/${encodeURIComponent(projectId)}/${CHANNEL_PATH[channel]}`,
+    { body: body.trim(), clientMessageId, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
+  );
+  return mapChatMessage(projectId, dto);
 }
 
 /**
@@ -202,27 +350,6 @@ export async function fetchThreadId(projectId: string): Promise<string | null> {
     throw cause;
   }
 }
-
-export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => demo.messages[projectId] ?? []);
-  }
-
-  // Follow `nextCursor` back through history (`?before=`), capped so a huge thread
-  // cannot stall the page. The cap is generous: 10 pages of 100.
-  const all: ChatMessage[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
-    const result = await fetchMessagePage(projectId, { before, limit: 100 });
-    all.unshift(...result.messages);
-    if (!result.nextCursor) break;
-    before = result.nextCursor;
-  }
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-const MAX_HISTORY_PAGES = 10;
 
 /**
  * One page of `GET /projects/:id/internal-messages?before=&limit=` (`ListMessagesQueryDto`).
@@ -250,43 +377,6 @@ export async function fetchMessagePage(
   return { messages, nextCursor: res?.nextCursor ?? null };
 }
 
-export async function sendMessage(
-  projectId: string,
-  body: string,
-  attachmentIds?: string[],
-): Promise<SendResult> {
-  if (isDemo()) {
-    const { DEMO_USER_ID, demo, demoId, demoRespond } = await loadDemoData();
-    return demoRespond((): SendResult => {
-      (demo.messages[projectId] ??= []).push({
-        id: demoId("message"),
-        authorId: DEMO_USER_ID,
-        isOwn: true,
-        body: body.trim(),
-        createdAt: new Date().toISOString(),
-      });
-      return { state: "delivered" };
-    });
-  }
-
-  const dto = await api.post<InternalMessageDto>(
-    `/projects/${encodeURIComponent(projectId)}/internal-messages`,
-    {
-      body: body.trim(),
-      clientMessageId: crypto.randomUUID(),
-      ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
-    },
-  );
-
-  if (dto?.status === "sending" || dto?.state === "pending") {
-    return { state: "pending" };
-  }
-  const isHeld = dto?.status === "in_review" || dto?.state === "held" || dto?.status === "blocked";
-  return isHeld
-    ? { state: "held", heldReason: dto?.heldReason ?? null }
-    : { state: "delivered" };
-}
-
 export async function uploadChatAttachment(
   projectId: string,
   file: File,
@@ -301,15 +391,6 @@ export async function uploadChatAttachment(
     `/projects/${encodeURIComponent(projectId)}/chat/attachments`,
     form,
   );
-}
-
-export async function fetchAttachments(projectId: string): Promise<ChatAttachment[]> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => demo.attachments[projectId] ?? []);
-  }
-  const messages = await fetchMessages(projectId);
-  return messages.flatMap((msg) => msg.attachments ?? []);
 }
 
 /**

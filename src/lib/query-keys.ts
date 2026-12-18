@@ -28,8 +28,8 @@ export const qk = {
       ["work", "list", bucket, cursor ?? null] as const,
     detail: (projectId: string) => ["work", "detail", projectId] as const,
     thread: (projectId: string) => ["work", "thread", projectId] as const,
-    messages: (threadId: string) => ["work", "messages", threadId] as const,
-    attachments: (threadId: string) => ["work", "attachments", threadId] as const,
+    /** Who may read and send in each thread of a project. */
+    chatMeta: (projectId: string) => ["work", "chat-meta", projectId] as const,
     /** Under "work" so anything that refreshes work also refreshes the inbox. */
     inbox: () => ["work", "inbox"] as const,
   },
