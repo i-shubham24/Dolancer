@@ -1,4 +1,4 @@
-import type { BlockedReason, ChatChannel, ChatMessage } from "./api";
+import type { BlockedReason, ChatChannel, ChatMessage, ChatMeta } from "./api";
 
 /** Server time decides the order; equal times fall back to the id, as the server does. */
 export function byTime(a: ChatMessage, b: ChatMessage): number {
@@ -60,4 +60,16 @@ export function heldCopy(reason: ChatMessage["heldReason"]): string {
         ? "the message check was unavailable"
         : "contact details";
   return `Blocked for review (${why}). Only you and your supervisor can see this.`;
+}
+
+/** The threads this doer may read, client first. */
+export function readableChannels(meta: ChatMeta): ChatChannel[] {
+  return (["client", "internal"] as const).filter((c) => meta.channels[c].canRead);
+}
+
+/** The client thread once work is underway, otherwise the supervisor thread. */
+export function defaultChannel(meta: ChatMeta): ChatChannel {
+  const client = meta.channels.client;
+  if (client.canRead && client.blockedReason !== "not_started") return "client";
+  return meta.channels.internal.canRead ? "internal" : "client";
 }

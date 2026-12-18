@@ -1,4 +1,4 @@
-import { ApiError, api } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { fetchProjects } from "@/features/work/api";
@@ -326,29 +326,6 @@ export async function postThreadMessage(
     { body: body.trim(), clientMessageId, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
   );
   return mapChatMessage(projectId, dto);
-}
-
-/**
- * Resolve/verify this project's internal supervisor-doer chat (`GET /api/v1/projects/:id/chat`).
- * Returns the projectId used as the conversation key on NestJS & Socket.IO `/chat`.
- */
-export async function fetchThreadId(projectId: string): Promise<string | null> {
-  if (isDemo()) {
-    const { demo, demoRespond, demoThreadId } = await loadDemoData();
-    return demoRespond(() =>
-      demo.projects.some((project) => project.id === projectId || project.projectId === projectId)
-        ? demoThreadId(projectId)
-        : null,
-    );
-  }
-
-  try {
-    await api.get(`/projects/${encodeURIComponent(projectId)}/chat`);
-    return projectId;
-  } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 404) return null;
-    throw cause;
-  }
 }
 
 /**
