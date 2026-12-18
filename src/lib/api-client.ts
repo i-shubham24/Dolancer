@@ -253,7 +253,8 @@ async function executeRefresh(): Promise<string | null> {
 
     setStoredSession({
       accessToken: payload.accessToken,
-      refreshToken: payload.refreshToken ?? current?.refreshToken ?? null,
+      // The backend does not rotate refresh tokens: keep the one just used.
+      refreshToken: payload.refreshToken ?? refreshToken ?? null,
       user,
     });
     return payload.accessToken;
