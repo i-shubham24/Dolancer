@@ -11,7 +11,7 @@ import { toUserError } from "@/lib/user-error";
 import { MAX_MESSAGE_LENGTH } from "@/lib/constants";
 import { useAuth } from "@/providers/AuthProvider";
 import { useChatReadStore } from "@/stores/useChatReadStore";
-import { cleanText, checkDisallowedContactInfo } from "@/lib/input-safety";
+import { cleanText, CONTACT_HINT, looksLikeContactInfo } from "@/lib/input-safety";
 import { fetchAttachmentBlobUrl, fetchChatMeta, type ChatChannel, type ChatMessage } from "./api";
 import { blockedCopy, heldCopy } from "./thread";
 import { addChatFiles, CHAT_ATTACHMENT_ACCEPT, formatBytes } from "./attachments";
@@ -150,8 +150,8 @@ export function Conversation({
   }
 
   const overLimit = draft.length > MAX_MESSAGE_LENGTH;
-  const contactWarning = checkDisallowedContactInfo(draft.trim());
-  const canSend = canCompose && (draft.trim().length > 0 || files.length > 0) && !overLimit && !contactWarning;
+  const contactHint = looksLikeContactInfo(draft.trim());
+  const canSend = canCompose && (draft.trim().length > 0 || files.length > 0) && !overLimit;
 
   function submit() {
     if (!canSend) return;
@@ -396,8 +396,10 @@ export function Conversation({
             <p className="mt-1.5 px-1 text-[11px] font-bold text-danger-ink">
               {draft.length - MAX_MESSAGE_LENGTH} characters over the limit
             </p>
-          ) : contactWarning ? (
-            <p className="mt-1.5 px-1 text-[11px] font-bold text-danger-ink">{contactWarning}</p>
+          ) : contactHint ? (
+            <p role="status" className="mt-1.5 px-1 text-[11px] font-semibold text-warning-ink">
+              {CONTACT_HINT}
+            </p>
           ) : null}
         </div>
       ) : (
