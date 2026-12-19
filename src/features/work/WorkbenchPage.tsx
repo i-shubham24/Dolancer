@@ -59,11 +59,14 @@ export function WorkbenchPage() {
   // The project broadcast is content free: it carries only the id, so a change
   // means "refetch", never "here is the new value". A supervisor bouncing the work
   // back or the status advancing shows up without a reload.
+  const chatProjectId = project.data?.projectId ?? null;
   const onProjectChange = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: qk.work.detail(id) });
-  }, [queryClient, id]);
+    // Status and access drive who may send in each thread.
+    if (chatProjectId) void queryClient.invalidateQueries({ queryKey: qk.work.chatMeta(chatProjectId) });
+  }, [queryClient, id, chatProjectId]);
 
-  useProjectChanges(project.data?.projectId ?? null, onProjectChange);
+  useProjectChanges(chatProjectId, onProjectChange);
 
   if (project.isLoading) {
     return (
