@@ -23,6 +23,7 @@ import { DeadlineCounter } from "@/components/common/DeadlineCounter";
 import { useProject } from "./queries";
 import { WorkingLinkCard } from "./WorkingLinkCard";
 import { ProgressCard, SubmitCard } from "./LifecycleActions";
+import { SupervisorReviewCard } from "./SupervisorReviewCard";
 
 /** The brief without its headline, which is already the page title. */
 function briefBody(brief: string | null): string {
@@ -218,6 +219,8 @@ export function WorkbenchPage() {
               ) : null}
             </motion.section>
           ) : null}
+
+          {data.status === "completed" ? <SupervisorReviewCard projectId={data.id} /> : null}
 
           <motion.section variants={cardMotion} className={cn(CARD, "gap-3")} aria-labelledby="brief-title">
             <div className="flex items-center justify-between gap-2">

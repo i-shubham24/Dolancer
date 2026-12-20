@@ -4,7 +4,7 @@ import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Send, Check } from "lucide-react";
 import { api } from "@/lib/api-client";
-import { isDemo, demoRespond } from "@/lib/demo-data";
+import { isDemo } from "@/lib/demo-mode";
 import { Button } from "@/components/ui/button";
 import { Input, Textarea, Label } from "@/components/ui/input";
 import { Select } from "@/components/ui/Select";
@@ -42,7 +42,7 @@ export function ContactForm() {
   const publicContact = useMutation({
     mutationFn: async () => {
       if (isDemo()) {
-        await demoRespond(() => null);
+        await new Promise((resolve) => setTimeout(resolve, 400));
         return;
       }
       await api.post(

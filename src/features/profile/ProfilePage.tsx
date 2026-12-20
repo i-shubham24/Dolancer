@@ -76,6 +76,13 @@ export function ProfilePage() {
   const [portUrl, setPortUrl] = useState("");
   const [portFile, setPortFile] = useState<File | null>(null);
 
+  // The setup step "Add your resume or portfolio" links to /profile#portfolio.
+  const portfolioLoaded = portfolio.isSuccess;
+  useEffect(() => {
+    if (!portfolioLoaded || window.location.hash !== "#portfolio") return;
+    document.getElementById("portfolio")?.scrollIntoView({ block: "start" });
+  }, [portfolioLoaded]);
+
   const seeded = useRef(false);
   useEffect(() => {
     if (!profile.data || seeded.current) return;
@@ -313,8 +320,8 @@ export function ProfilePage() {
                 <FolderPlus className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <h2 id="portfolio" className="text-[15px] font-extrabold tracking-[-0.02em]">Portfolio samples</h2>
-                <p className="text-xs text-ink-muted">Links or files. Supervisors see them before sending offers; clients never do.</p>
+                <h2 id="portfolio" className="text-[15px] font-extrabold tracking-[-0.02em]">Resume and portfolio</h2>
+                <p className="text-xs text-ink-muted">Your resume (PDF or Word) or links to your work. Supervisors see them before sending offers; clients never do.</p>
               </div>
             </div>
           </div>

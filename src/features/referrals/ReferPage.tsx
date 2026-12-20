@@ -19,14 +19,17 @@ import { Panel, PanelHeader } from "@/components/app/ui";
 
 interface ReferralState {
   code: string;
-  bonusInrMinor: number | null;
+  /** Share of what Dolancer earns from each counted task. */
+  ratePct: number;
+  /** How many of the referred doer's first tasks count. */
+  taskLimit: number;
   invited: ReferralInvitee[];
 }
 
 const STAGE: Record<ReferralInvitee["stage"], { label: string; tone: string }> = {
   joined: { label: "Joined", tone: "bg-panel text-ink-2" },
   verified: { label: "Verified", tone: "bg-info-bg text-primary" },
-  earned: { label: "Bonus earned", tone: "bg-success-bg text-success-ink" },
+  earned: { label: "All 3 done", tone: "bg-success-bg text-success-ink" },
 };
 
 const AVATAR_TONES = ["bg-violet-light text-violet", "bg-secondary-light text-secondary-hover", "bg-warning-bg text-warning-ink", "bg-info-bg text-info-ink"];
@@ -37,38 +40,61 @@ function initials(name: string): string {
 }
 
 /**
- * DO-012 `GET /doer/referrals`: `{ code, link, bonusInrMinor, invitees: [{ id,
- * displayName, joinedAt, status: joined | verified | first_project_approved |
- * bonus_paid | rejected, bonusInrMinor, rejectedReason }] }`.
+ * DO-012 `GET /doer/referrals`: `{ code, ratePct, taskLimit, invitees: [{ id,
+ * displayName, joinedAt, status: joined | verified | tasks_done | rejected,
+ * tasksCompleted, earnedInrMinor }] }`. The referrer earns `ratePct` (20) of what
+ * Dolancer earns on each of the referred doer's first `taskLimit` (3) completed tasks.
  */
 interface ReferralsDto {
   code?: string;
-  bonusInrMinor?: number;
-  invitees?: Array<{ id?: string; displayName?: string | null; joinedAt?: string; status?: string }>;
+  ratePct?: number;
+  taskLimit?: number;
+  invitees?: Array<{
+    id?: string;
+    displayName?: string | null;
+    joinedAt?: string;
+    status?: string;
+    tasksCompleted?: number;
+    earnedInrMinor?: number;
+  }>;
 }
 
-function inviteeStage(status: string | undefined): ReferralInvitee["stage"] {
-  if (status === "bonus_paid" || status === "first_project_approved") return "earned";
-  if (status === "verified") return "verified";
+const REFERRAL_RATE_PCT = 20;
+const REFERRAL_TASK_LIMIT = 3;
+
+function inviteeStage(status: string | undefined, tasksDone: number, limit: number): ReferralInvitee["stage"] {
+  if (tasksDone >= limit || status === "tasks_done" || status === "bonus_paid") return "earned";
+  if (status === "verified" || tasksDone > 0) return "verified";
   return "joined";
 }
 
 async function fetchReferrals(): Promise<ReferralState> {
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => demo.referrals);
+    return demoRespond(() => ({ code: demo.referrals.code, ratePct: demo.referrals.ratePct, taskLimit: demo.referrals.taskLimit, invited: demo.referrals.invited }));
   }
 
   const res = await api.get<ReferralsDto>("/doer/referrals");
+  const taskLimit = typeof res?.taskLimit === "number" && res.taskLimit > 0 ? res.taskLimit : REFERRAL_TASK_LIMIT;
   return {
     code: res?.code ?? "",
-    bonusInrMinor: typeof res?.bonusInrMinor === "number" ? res.bonusInrMinor : null,
+    ratePct: typeof res?.ratePct === "number" ? res.ratePct : REFERRAL_RATE_PCT,
+    taskLimit,
     // Rejected invitees (duplicate or self-referral) are left out; one bad row is skipped.
-    invited: (res?.invitees ?? []).flatMap((row) =>
-      row && typeof row.id === "string" && row.status !== "rejected"
-        ? [{ id: row.id, name: row.displayName ?? null, createdAt: row.joinedAt ?? "", stage: inviteeStage(row.status) }]
-        : [],
-    ),
+    invited: (res?.invitees ?? []).flatMap((row) => {
+      if (!row || typeof row.id !== "string" || row.status === "rejected") return [];
+      const tasksDone = Math.min(taskLimit, Math.max(0, Math.floor(row.tasksCompleted ?? 0)));
+      return [
+        {
+          id: row.id,
+          name: row.displayName ?? null,
+          createdAt: row.joinedAt ?? "",
+          stage: inviteeStage(row.status, tasksDone, taskLimit),
+          tasksDone,
+          earnedInrMinor: typeof row.earnedInrMinor === "number" ? row.earnedInrMinor : 0,
+        },
+      ];
+    }),
   };
 }
 
@@ -78,16 +104,17 @@ export function ReferPage() {
   const referrals = useQuery({ queryKey: qk.referrals(), queryFn: fetchReferrals });
 
   const code = referrals.data?.code ?? "";
-  const bonusAmount =
-    referrals.data?.bonusInrMinor != null ? formatPaise(referrals.data.bonusInrMinor) : null;
-  const bonusPhrase = bonusAmount ? `a fixed ${bonusAmount} bonus` : "a fixed cash bonus";
+  const ratePct = referrals.data?.ratePct ?? REFERRAL_RATE_PCT;
+  const taskLimit = referrals.data?.taskLimit ?? REFERRAL_TASK_LIMIT;
+  const rulePhrase = `${ratePct}% of what Dolancer earns from their first ${taskLimit} tasks`;
   const link = code ? `${window.location.origin}/sign-up?ref=${encodeURIComponent(code)}` : "";
   const invited = referrals.data?.invited ?? [];
+  const totalEarned = invited.reduce((sum, invitee) => sum + invitee.earnedInrMinor, 0);
 
   const steps = [
     { icon: Share2, title: "Share your link", tone: "bg-info-bg text-primary" },
-    { icon: UserPlus, title: "They join and finish a task", tone: "bg-violet-light text-violet" },
-    { icon: Wallet, title: `You get ${bonusPhrase}`, tone: "bg-success-bg text-success-ink" },
+    { icon: UserPlus, title: `They join and finish tasks`, tone: "bg-violet-light text-violet" },
+    { icon: Wallet, title: `You get ${rulePhrase}`, tone: "bg-success-bg text-success-ink" },
   ];
 
   async function copy() {
@@ -103,7 +130,7 @@ export function ReferPage() {
 
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="Refer and earn" sub={`Invite people you trust. Earn ${bonusPhrase} when their first task is approved.`} />
+      <PageHeader title="Refer and earn" sub={`Invite people you trust. Earn ${rulePhrase}.`} />
 
       {referrals.isLoading ? (
         <Skeleton className="h-48 w-full rounded-[20px]" />
@@ -178,7 +205,8 @@ export function ReferPage() {
               ))}
             </ol>
             <p className="mt-3 text-[11.5px] font-medium text-ink-muted">
-              The bonus comes with your next payout and counts as earnings for tax.
+              Only completed tasks count. Your share comes with your next payout and counts as earnings for tax.
+              {totalEarned > 0 ? ` Earned so far: ${formatPaise(totalEarned)}.` : ""}
             </p>
           </Panel>
 
@@ -200,7 +228,21 @@ export function ReferPage() {
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[13.5px] font-bold">{invitee.name ?? "Invited friend"}</span>
-                      <span className="block text-xs font-semibold text-ink-muted">Joined {formatDate(invitee.createdAt)}</span>
+                      <span className="block text-xs font-semibold text-ink-muted">
+                        {invitee.tasksDone} of {taskLimit} tasks
+                        {invitee.earnedInrMinor > 0 ? `, you earned ${formatPaise(invitee.earnedInrMinor)}` : ""}
+                      </span>
+                      <span
+                        className="mt-1 block h-1.5 w-full max-w-[160px] overflow-hidden rounded-full bg-panel"
+                        role="progressbar"
+                        aria-label={`${invitee.tasksDone} of ${taskLimit} tasks`}
+                        aria-valuemin={0}
+                        aria-valuemax={taskLimit}
+                        aria-valuenow={invitee.tasksDone}
+                      >
+                        <span className="block h-full rounded-full bg-success-dot" style={{ width: `${(invitee.tasksDone / taskLimit) * 100}%` }} />
+                      </span>
+                      <span className="mt-0.5 block text-[11px] font-medium text-ink-3">Joined {formatDate(invitee.createdAt)}</span>
                     </span>
                     <span className={cn("shrink-0 rounded-full px-2.5 py-1 text-[11px] font-extrabold", STAGE[invitee.stage].tone)}>
                       {STAGE[invitee.stage].label}

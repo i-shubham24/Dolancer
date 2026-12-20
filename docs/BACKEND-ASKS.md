@@ -41,3 +41,10 @@ The app calls these with the exact ticket shapes:
 9. **NT-006:** doer notification preferences. `/users/me/notification-preferences` is `@Roles(CLIENT)`, so doers get 403 and the card says the settings are not available yet. The app sends `{ email, push }`.
 10. **NT-001 / PRJ-011:** socket events `notification:new`, `offer:new`, `offer:withdrawn`, `offer:expired`, `doer-project:updated`. The app polls every 30 s until then. **NT-004** web push is not started.
 11. **CH-004:** `GET /chat/inbox`. Until then the inbox asks each project for its newest message (`limit=1`), one request per project.
+
+## New asks (client round, 2026-12-20)
+
+12. **Resume or portfolio in setup.** Setup now has a required step after ID, PAN and payout: at least one portfolio item (a resume file or a link). It reuses **DO-002**. Please accept `.pdf`, `.doc` and `.docx` uploads there, and add a `portfolioDone` flag to **DO-004** `GET /doer/readiness` so the step does not depend on a profile read.
+13. **Referrals, 20% for the first 3 tasks.** Extend **DO-012** `GET /doer/referrals` with `ratePct` (20), `taskLimit` (3) and, per invitee, `tasksCompleted` (0 to 3) and `earnedInrMinor` (paise). Rule: the referrer earns 20% of what Dolancer earns on each of the referred doer's first 3 completed tasks, credited with the next payout. New invitee status `tasks_done` once all 3 count. The old fixed `bonusInrMinor` is no longer read.
+14. **Doer reviews the supervisor.** New `GET /doer/projects/:id/supervisor-review` returning `{ rating, comment, createdAt }` or 404, and `POST /doer/projects/:id/supervisor-review` with `{ rating: 1-5, comment: string | null }` (max 500 chars), allowed once per completed project. Visible to the quality team only, never to the client.
+15. **Chat monitoring.** The app shows a notice when a draft has an abusive word (list in `src/lib/abuse-words.ts`) but never blocks. Please flag such messages server-side for the quality team.

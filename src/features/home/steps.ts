@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { GraduationCap, PencilRuler, ScrollText, ShieldCheck, type LucideIcon } from "lucide-react";
+import { FileText, GraduationCap, PencilRuler, ScrollText, ShieldCheck, type LucideIcon } from "lucide-react";
 import { qk } from "@/lib/query-keys";
 import { isDemo } from "@/lib/demo-mode";
 import { useActiveProjects, useGateState } from "@/features/dashboard/queries";
 import { useProjects } from "@/features/work/queries";
 import { fetchKycStatus } from "@/features/verification/api";
 import { fetchLessons } from "@/features/training/api";
+import { fetchPortfolio } from "@/features/profile/api";
 import { useOnboardingStore } from "@/stores/useOnboardingStore";
 
 /**
@@ -38,14 +39,15 @@ export interface SetupStep {
 
 /**
  * Onboarding setup steps:
- * 1. Guidelines. 2. ID, PAN and payout, checked in the background. 3. Mandatory
- * training. 4. Skills. No step locks another: while the ID is being checked the doer
+ * 1. Guidelines. 2. ID, PAN and payout, checked in the background. 3. Resume or
+ * portfolio, right after the bank details. 4. Mandatory training. 5. Skills. No step locks another: while the ID is being checked the doer
  * carries on with training, skills and the rest of the app.
  */
 export function useSetupSteps() {
   const gate = useGateState();
   const kyc = useQuery({ queryKey: qk.kyc(), queryFn: fetchKycStatus });
   const lessons = useQuery({ queryKey: qk.training.lessons(), queryFn: fetchLessons });
+  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: fetchPortfolio });
   const guidelinesAt = useOnboardingStore((state) => state.guidelinesAt);
 
   const required = (lessons.data ?? []).filter((lesson) => !lesson.category);
@@ -84,6 +86,20 @@ export function useSetupSteps() {
       problem: kycRejected ? "Your last details were not approved." : undefined,
     },
     {
+      id: "portfolio",
+      title: "Add your resume or portfolio",
+      short: "add your resume or portfolio",
+      detail: "Upload a resume or add links to your work.",
+      about:
+        "Upload your resume (PDF or Word) or add at least one link to your past work. Supervisors look at it before sending you offers. You can change it later from your profile.",
+      needs: ["A resume as PDF or Word, or", "Links to work you have done"],
+      time: "About 3 minutes",
+      href: "/profile#portfolio",
+      action: "Add now",
+      icon: FileText,
+      done: (portfolio.data?.length ?? 0) > 0,
+    },
+    {
       id: "training",
       title: "Complete the training",
       short: "complete the training",
@@ -114,7 +130,7 @@ export function useSetupSteps() {
   let blocked = false;
   const steps: SetupStep[] = raw.map(({ done, waiting, ...step }) => {
     let state: StepState;
-    if (step.optional || step.id === "skills" || step.id === "verify" || step.id === "training") {
+    if (step.optional || step.id === "skills" || step.id === "verify" || step.id === "portfolio" || step.id === "training") {
       state = done ? "done" : waiting ? "waiting" : "current";
     } else if (blocked) {
       state = "locked";
@@ -140,8 +156,8 @@ export function useSetupSteps() {
     /** The ID was sent and is still being checked. Nothing to do for it meanwhile. */
     underVerification: kycSubmitted,
     waiting: steps.filter((step) => step.state === "waiting"),
-    loading: gate.isLoading || kyc.isLoading || lessons.isLoading,
-    error: gate.isError || kyc.isError || lessons.isError,
+    loading: gate.isLoading || kyc.isLoading || lessons.isLoading || portfolio.isLoading,
+    error: gate.isError || kyc.isError || lessons.isError || portfolio.isError,
   };
 }
 

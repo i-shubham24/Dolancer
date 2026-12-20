@@ -13,6 +13,7 @@ import { useAuth } from "@/providers/AuthProvider";
 import { useThreadStream } from "@/lib/realtime";
 import { useChatReadStore } from "@/stores/useChatReadStore";
 import { fetchMessages, sendMessage, fetchAttachments, fetchAttachmentBlobUrl } from "./api";
+import { hasAbusiveWord } from "@/lib/abuse-words";
 import { cleanText, checkDisallowedContactInfo } from "@/lib/input-safety";
 
 /**
@@ -261,6 +262,11 @@ export function Conversation({
       </div>
 
       <div className="border-t border-line-subtle bg-white p-3">
+        {hasAbusiveWord(draft) ? (
+          <p role="status" className="mb-2 rounded-xl bg-warning-bg px-3 py-2 text-xs font-semibold text-warning-ink">
+            Please keep it respectful. Chats are monitored by our team.
+          </p>
+        ) : null}
         <div className="flex items-end gap-2 rounded-2xl bg-panel/70 p-1.5 pl-3.5 ring-1 ring-transparent focus-within:ring-primary/30">
           <textarea
             rows={1}

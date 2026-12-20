@@ -399,6 +399,17 @@ export interface ReferralInvitee {
   name: string | null;
   createdAt: string;
   stage: "joined" | "verified" | "earned";
+  /** Completed tasks so far, counted up to 3. */
+  tasksDone: number;
+  /** What the referrer has earned from this person so far, in paise. */
+  earnedInrMinor: number;
+}
+
+/** The doer's rating of the supervisor who guided a project. */
+export interface SupervisorReview {
+  rating: number;
+  comment: string | null;
+  createdAt: string;
 }
 
 interface DemoInvite {
@@ -422,7 +433,9 @@ interface DemoState {
   kyc: KycStatus;
   rating: { average: number | null; count: number; level: string };
   portfolio: PortfolioItem[];
-  referrals: { code: string; bonusInrMinor: number; invited: ReferralInvitee[] };
+  referrals: { code: string; ratePct: number; taskLimit: number; invited: ReferralInvitee[] };
+  /** Keyed by project id. */
+  supervisorReviews: Record<string, SupervisorReview>;
   /** Supervisors reaching out about new work, before anything is accepted. */
   invites: DemoInvite[];
   notifications: NotificationRow[];
@@ -683,13 +696,16 @@ export const demo: DemoState = {
 
   referrals: {
     code: "SHUBHAM2026",
-    bonusInrMinor: 15000,
+    ratePct: 20,
+    taskLimit: 3,
     invited: [
-      { id: "invitee-1", name: "Priya Sharma", createdAt: daysAgo(40), stage: "earned" },
-      { id: "invitee-2", name: "Rahul Verma", createdAt: daysAgo(12), stage: "verified" },
-      { id: "invitee-3", name: "Ananya Iyer", createdAt: daysAgo(3), stage: "joined" },
+      { id: "invitee-1", name: "Priya Sharma", createdAt: daysAgo(40), stage: "earned", tasksDone: 3, earnedInrMinor: 54000 },
+      { id: "invitee-2", name: "Rahul Verma", createdAt: daysAgo(12), stage: "verified", tasksDone: 1, earnedInrMinor: 16000 },
+      { id: "invitee-3", name: "Ananya Iyer", createdAt: daysAgo(3), stage: "joined", tasksDone: 0, earnedInrMinor: 0 },
     ],
   },
+
+  supervisorReviews: {},
 
   invites: [
     {
