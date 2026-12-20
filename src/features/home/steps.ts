@@ -6,7 +6,7 @@ import { useActiveProjects, useGateState } from "@/features/dashboard/queries";
 import { useProjects } from "@/features/work/queries";
 import { fetchKycStatus } from "@/features/verification/api";
 import { fetchLessons } from "@/features/training/api";
-import { fetchPortfolio } from "@/features/profile/api";
+import { fetchResume } from "@/features/resume/api";
 import { useOnboardingStore } from "@/stores/useOnboardingStore";
 
 /**
@@ -40,14 +40,15 @@ export interface SetupStep {
 /**
  * Onboarding setup steps:
  * 1. Guidelines. 2. ID, PAN and payout, checked in the background. 3. Resume or
- * portfolio, right after the bank details. 4. Mandatory training. 5. Skills. No step locks another: while the ID is being checked the doer
+ * portfolio, sent from the verification screen and reviewed by the quality team. 4. Mandatory training. 5. Skills. No step locks another: while the ID is being checked the doer
  * carries on with training, skills and the rest of the app.
  */
 export function useSetupSteps() {
   const gate = useGateState();
   const kyc = useQuery({ queryKey: qk.kyc(), queryFn: fetchKycStatus });
   const lessons = useQuery({ queryKey: qk.training.lessons(), queryFn: fetchLessons });
-  const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: fetchPortfolio });
+  const resume = useQuery({ queryKey: ["resume"], queryFn: fetchResume });
+  const resumeStatus = resume.data?.status ?? "none";
   const guidelinesAt = useOnboardingStore((state) => state.guidelinesAt);
 
   const required = (lessons.data ?? []).filter((lesson) => !lesson.category);
@@ -87,17 +88,25 @@ export function useSetupSteps() {
     },
     {
       id: "portfolio",
-      title: "Add your resume or portfolio",
+      title: resumeStatus === "review" ? "Resume under review" : "Add your resume or portfolio",
       short: "add your resume or portfolio",
-      detail: "Upload a resume or add links to your work.",
+      detail:
+        resumeStatus === "review"
+          ? "The quality team is checking it."
+          : resumeStatus === "approved"
+            ? "Approved by the quality team."
+            : resumeStatus === "changes"
+              ? "The reviewer asked for changes."
+              : "Upload a resume or add links to your work.",
       about:
-        "Upload your resume (PDF or Word) or add at least one link to your past work. Supervisors look at it before sending you offers. You can change it later from your profile.",
-      needs: ["A resume as PDF or Word, or", "Links to work you have done"],
+        "On the verification screen, right after your ID. Upload a resume (PDF, JPG or PNG, up to 5 MB) or add up to 3 https links to your work. The quality team reviews it.",
+      needs: ["A resume as PDF, JPG or PNG, up to 5 MB, or", "Links to work you have done"],
       time: "About 3 minutes",
-      href: "/profile#portfolio",
-      action: "Add now",
+      href: "/verification#resume",
+      action: resumeStatus === "changes" ? "Fix and send" : resumeStatus === "none" ? "Add now" : "View",
       icon: FileText,
-      done: (portfolio.data?.length ?? 0) > 0,
+      done: resumeStatus !== "none" && resumeStatus !== "changes",
+      problem: resumeStatus === "changes" ? "The reviewer asked for changes." : undefined,
     },
     {
       id: "training",
@@ -156,8 +165,8 @@ export function useSetupSteps() {
     /** The ID was sent and is still being checked. Nothing to do for it meanwhile. */
     underVerification: kycSubmitted,
     waiting: steps.filter((step) => step.state === "waiting"),
-    loading: gate.isLoading || kyc.isLoading || lessons.isLoading || portfolio.isLoading,
-    error: gate.isError || kyc.isError || lessons.isError || portfolio.isError,
+    loading: gate.isLoading || kyc.isLoading || lessons.isLoading || resume.isLoading,
+    error: gate.isError || kyc.isError || lessons.isError || resume.isError,
   };
 }
 

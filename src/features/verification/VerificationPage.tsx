@@ -48,6 +48,7 @@ import {
 } from "./api";
 import { NAME_PATTERN, cleanName } from "@/lib/input-safety";
 import { isDemo } from "@/lib/demo-mode";
+import { ResumeSection } from "@/features/resume/ResumeSection";
 
 const STEPS: { id: string; label: string; icon: LucideIcon }[] = [
   { id: "identity", label: "Photo ID", icon: IdCard },
@@ -443,7 +444,7 @@ export function VerificationPage() {
 
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader title="Verification" sub="Government photo ID, PAN card, and bank or UPI payout details." />
+      <PageHeader title="Verification" sub="Government photo ID, resume or portfolio, PAN card, and bank or UPI payout details." />
 
       <CardGrid>
         {status.isLoading || profile.isLoading ? (
@@ -460,7 +461,12 @@ export function VerificationPage() {
             }
           />
         ) : !canSubmit ? (
-          <StatusCard status={current} />
+          <>
+            <StatusCard status={current} />
+            <motion.section variants={cardMotion} className={cn(CARD, "p-4 sm:p-5")}>
+              <ResumeSection />
+            </motion.section>
+          </>
         ) : (
           <motion.section variants={cardMotion} className={cn(CARD, "gap-6 overflow-hidden p-5 sm:p-7")}>
             {current === "rejected" ? (
@@ -531,6 +537,7 @@ export function VerificationPage() {
                     </Field>
                   </div>
                   <p className="text-xs font-semibold text-ink-muted">Raw ID scans are deleted within 30 days once verification completes.</p>
+                  <ResumeSection />
                   <Button size="lg" className="w-full" disabled={!idReady || saveProfile.isPending} onClick={() => void continueFromProfile()}>
                     {saveProfile.isPending ? "Saving..." : "Continue"}
                     <ArrowRight className="h-4 w-4" aria-hidden="true" />

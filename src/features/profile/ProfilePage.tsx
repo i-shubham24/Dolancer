@@ -37,6 +37,8 @@ import {
 import { preloadRoute } from "@/lib/preload";
 import { toUserError } from "@/lib/user-error";
 import { enrollMfaTotp, verifyMfaChallenge, unenrollMfa, listMfaFactors, updateProfileBasics } from "@/features/auth/api";
+import { ResumeStatusBadge, SafeLinkList, useResume } from "@/features/resume/ResumeSection";
+import { formatSize } from "@/features/resume/api";
 import { addPortfolioItem, fetchLevel, fetchPortfolio, openPortfolioFile, removePortfolioItem } from "./api";
 import { useSetupSteps } from "@/features/home/steps";
 import { profileBasicsSchema, safeHttpsUrlSchema, validateOrThrow } from "@/lib/validations";
@@ -72,11 +74,12 @@ export function ProfilePage() {
   const [fullName, setFullName] = useState("");
   const [whatsapp, setWhatsapp] = useState("");
   const portfolio = useQuery({ queryKey: ["portfolio"], queryFn: fetchPortfolio });
+  const resume = useResume();
   const [portTitle, setPortTitle] = useState("");
   const [portUrl, setPortUrl] = useState("");
   const [portFile, setPortFile] = useState<File | null>(null);
 
-  // The setup step "Add your resume or portfolio" links to /profile#portfolio.
+  // Older links to /profile#portfolio still scroll here.
   const portfolioLoaded = portfolio.isSuccess;
   useEffect(() => {
     if (!portfolioLoaded || window.location.hash !== "#portfolio") return;
@@ -321,10 +324,31 @@ export function ProfilePage() {
               </div>
               <div>
                 <h2 id="portfolio" className="text-[15px] font-extrabold tracking-[-0.02em]">Resume and portfolio</h2>
-                <p className="text-xs text-ink-muted">Your resume (PDF or Word) or links to your work. Supervisors see them before sending offers; clients never do.</p>
+                <p className="text-xs text-ink-muted">Reviewed by the quality team. Supervisors see it before sending offers; clients never do.</p>
               </div>
             </div>
           </div>
+
+          <div className="space-y-2 rounded-2xl bg-panel/60 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm font-extrabold">Sent for review</p>
+              {resume.isSuccess ? <ResumeStatusBadge status={resume.data.status} /> : null}
+            </div>
+            {resume.data?.file ? (
+              <p className="truncate text-xs font-semibold text-ink-2">
+                {resume.data.file.name}, {formatSize(resume.data.file.size)}
+              </p>
+            ) : null}
+            <SafeLinkList links={resume.data?.links ?? []} />
+            {resume.data?.status === "changes" && resume.data.note ? (
+              <p className="break-words text-xs font-semibold text-danger-ink">Reviewer: {resume.data.note}</p>
+            ) : null}
+            <Link to="/verification#resume" className="inline-flex min-h-[36px] items-center text-xs font-bold text-primary hover:underline">
+              {resume.data?.status === "none" ? "Add it in verification" : "Change it in verification"}
+            </Link>
+          </div>
+
+          <p className="text-xs font-bold text-ink-2">Extra work samples (optional)</p>
 
           {portfolioItems.length > 0 ? (
             <ul className="grid gap-3 sm:grid-cols-2">

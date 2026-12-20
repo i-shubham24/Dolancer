@@ -44,7 +44,11 @@ The app calls these with the exact ticket shapes:
 
 ## New asks (client round, 2026-12-20)
 
-12. **Resume or portfolio in setup.** Setup now has a required step after ID, PAN and payout: at least one portfolio item (a resume file or a link). It reuses **DO-002**. Please accept `.pdf`, `.doc` and `.docx` uploads there, and add a `portfolioDone` flag to **DO-004** `GET /doer/readiness` so the step does not depend on a profile read.
+12. **Resume or portfolio, reviewed by the quality team.** Sent from the verification screen right after the photo ID; replaces the old ask to reuse **DO-002**. At least one of a file or a link.
+    - `GET /doer/resume` returns `{ status: "none" | "under_review" | "approved" | "changes_requested", file: { name, size } | null, links: string[], reviewerNote: string | null }`. Please also add the same `resume` object (or `resumeStatus`) to **DO-004** `GET /doer/readiness`.
+    - `POST /doer/resume` (multipart, field `file`): PDF, JPG or PNG only, one file, max 5 MB, not empty. Check the magic bytes (`%PDF-`, `FF D8 FF`, `89 50 4E 47`) against the extension, reject mismatches, sanitise the file name, and run a virus scan before it can be reviewed. Store privately; reviewers open it only through short-lived signed URLs. Sets status to `under_review`.
+    - `PUT /doer/portfolio-links` with `{ links: string[] }`: up to 3, each `https://` only, max 300 characters, validated server-side. Sets status to `under_review`.
+    - The quality team approves or asks for changes with a note; notify the doer either way. Under review counts as done for setup.
 13. **Referrals, 20% for the first 3 tasks.** Extend **DO-012** `GET /doer/referrals` with `ratePct` (20), `taskLimit` (3) and, per invitee, `tasksCompleted` (0 to 3) and `earnedInrMinor` (paise). Rule: the referrer earns 20% of what Dolancer earns on each of the referred doer's first 3 completed tasks, credited with the next payout. New invitee status `tasks_done` once all 3 count. The old fixed `bonusInrMinor` is no longer read.
 14. **Doer reviews the supervisor.** New `GET /doer/projects/:id/supervisor-review` returning `{ rating, comment, createdAt }` or 404, and `POST /doer/projects/:id/supervisor-review` with `{ rating: 1-5, comment: string | null }` (max 500 chars), allowed once per completed project. Visible to the quality team only, never to the client.
 15. **Chat monitoring.** The app shows a notice when a draft has an abusive word (list in `src/lib/abuse-words.ts`) but never blocks. Please flag such messages server-side for the quality team.

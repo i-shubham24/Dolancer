@@ -431,6 +431,7 @@ interface DemoState {
   skills: SkillOption[];
   lessons: DemoLesson[];
   kyc: KycStatus;
+  resume: DemoResume;
   rating: { average: number | null; count: number; level: string };
   portfolio: PortfolioItem[];
   referrals: { code: string; ratePct: number; taskLimit: number; invited: ReferralInvitee[] };
@@ -446,6 +447,31 @@ interface DemoState {
   tickets: Ticket[];
   /** Keyed by ticket id. */
   ticketMessages: Record<string, TicketMessage[]>;
+}
+
+export interface DemoResume {
+  status: "none" | "review" | "approved" | "changes";
+  file: { name: string; size: number } | null;
+  links: string[];
+  note: string | null;
+}
+
+/** The demo resume review state, from `?demoResume=approved|changes` in the address. */
+function readDemoResume(): DemoResume {
+  try {
+    const wanted = new URLSearchParams(window.location.search).get("demoResume");
+    if (wanted === "approved" || wanted === "changes") {
+      return {
+        status: wanted,
+        file: { name: "resume.pdf", size: 182_000 },
+        links: ["https://github.com/demo-writer"],
+        note: wanted === "changes" ? "Please add two recent writing samples and remove your phone number from the resume." : null,
+      };
+    }
+  } catch {
+    // No window (tests).
+  }
+  return { status: "none", file: null, links: [], note: null };
 }
 
 const DEMO_KYC_KEY = "dolancer.demo.kyc";
@@ -679,6 +705,9 @@ export const demo: DemoState = {
   // Not verified, so the verification steps and the welcome checklist can be walked through.
   // Add ?demoKyc=pending|submitted|approved|rejected to the address to see another state.
   kyc: readDemoKyc(),
+
+  // Add ?demoResume=approved|changes to see the other review states.
+  resume: readDemoResume(),
 
   // L2 at 10 & 4.0, L3 at 30 & 4.0
   rating: { average: 4.8, count: 18, level: "L2" },
