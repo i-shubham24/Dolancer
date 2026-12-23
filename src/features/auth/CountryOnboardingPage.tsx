@@ -12,7 +12,7 @@ import { ConsentTick } from "./ConsentTick";
 import { safeNext } from "@/lib/safe-next";
 import { toUserError } from "@/lib/user-error";
 import { isDemo } from "@/lib/demo-mode";
-import { cleanName, cleanPhone } from "@/lib/input-safety";
+import { checkPortfolioFile, cleanName, cleanPhone } from "@/lib/input-safety";
 import { safeHttpsUrlSchema } from "@/lib/validations";
 import { track } from "@/lib/analytics";
 import { SKILL_AREAS, areaSlug, skillSlug } from "@/features/skills/catalog";
@@ -152,12 +152,19 @@ export function CountryOnboardingPage() {
       setError("Add at least one work sample: a link, a file, or both.");
       return;
     }
+    let verifiedPortfolioFile = portfolioFile;
     if (portfolioFile) {
-      const problem = portfolioFileProblem(portfolioFile);
-      if (problem) {
-        setError(problem);
+      const quickProblem = portfolioFileProblem(portfolioFile);
+      if (quickProblem) {
+        setError(quickProblem);
         return;
       }
+      const checked = await checkPortfolioFile(portfolioFile);
+      if ("problem" in checked) {
+        setError(checked.problem);
+        return;
+      }
+      verifiedPortfolioFile = checked.file;
     }
     if (trimmedUrl) {
       const checkUrl = safeHttpsUrlSchema.safeParse(trimmedUrl);
@@ -200,7 +207,7 @@ export function CountryOnboardingPage() {
         experienceTier,
         yearsExperience: safeYears,
         portfolioUrl: trimmedUrl || null,
-        portfolioFile,
+        portfolioFile: verifiedPortfolioFile,
         referralCode,
       });
 

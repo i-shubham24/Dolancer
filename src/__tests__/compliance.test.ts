@@ -37,6 +37,7 @@ import { mapEarningsSummary, mapTdsCertificates } from "@/features/earnings/api"
 import { mapPayouts } from "@/features/payouts/api";
 import { mapLevel, mapPortfolio } from "@/features/profile/api";
 import { mapNotificationPreferences } from "@/features/notifications/api";
+import { checkPortfolioFile } from "@/lib/input-safety";
 
 /*
  * Chat fixtures follow the backend serializer at 546768d
@@ -494,5 +495,18 @@ describe("P2: planned-shape alignment", () => {
 
   it("DL-30: notification preferences read the NT-006 doer shape", () => {
     expect(mapNotificationPreferences({ inApp: { enabled: true, locked: true }, email: false, push: true })).toEqual({ emailEnabled: false, pushEnabled: true, available: true });
+  });
+
+  it("validates portfolio uploads with magic bytes and blocks disguised executables and scripted PDFs", async () => {
+    const fakeDocx = new File([new Uint8Array([0x4d, 0x5a, 0x90, 0x00])], "resume.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+    const fakeSvg = new File(["<svg onload='alert(1)'/>"], "logo.svg", { type: "image/svg+xml" });
+    const scriptPdf = new File(["%PDF-1.7\n<< /JS (1) >>\n%%EOF"], "sample.pdf", { type: "application/pdf" });
+    const validDocx = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00])], "sample.docx", { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+
+    expect("problem" in (await checkPortfolioFile(fakeDocx))).toBe(true);
+    expect("problem" in (await checkPortfolioFile(fakeSvg))).toBe(true);
+    expect("problem" in (await checkPortfolioFile(scriptPdf))).toBe(true);
+    const ok = await checkPortfolioFile(validDocx);
+    expect("file" in ok).toBe(true);
   });
 });

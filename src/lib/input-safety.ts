@@ -167,3 +167,71 @@ export async function redrawImage(file: File, maxSide = 2400): Promise<File> {
     bitmap.close();
   }
 }
+
+const PORTFOLIO_MAX_BYTES = 25 * 1024 * 1024;
+const PORTFOLIO_BLOCKED_EXT = /\.(exe|msi|bat|cmd|com|scr|ps1|vbs|js|mjs|cjs|jar|sh|app|dmg|apk|html?|xhtml|svg|hta|lnk|iso|reg|wasm|php|py|rb)$/i;
+const PORTFOLIO_ALLOWED_EXT = /\.(pdf|png|jpe?g|webp|docx?)$/i;
+
+/**
+ * Validates portfolio uploads (PDF, JPG, PNG, WEBP, DOC, DOCX) by filename hygiene,
+ * size bounds, executable-header blocking, and magic bytes.
+ */
+export async function checkPortfolioFile(file: File): Promise<{ file: File } | { problem: string }> {
+  const cleanedName = cleanText(file.name, 200);
+  if (cleanedName !== file.name || file.name.includes("/") || file.name.includes("\\") || file.name.includes("..")) {
+    return { problem: "Invalid filename characters. Rename the file and try again." };
+  }
+  if (PORTFOLIO_BLOCKED_EXT.test(cleanedName)) {
+    return { problem: "Executable or script files are not allowed." };
+  }
+  if (!PORTFOLIO_ALLOWED_EXT.test(cleanedName)) {
+    return { problem: "Upload a PDF, image or Word document." };
+  }
+  if (file.size === 0) return { problem: "That file is empty." };
+  if (file.size > PORTFOLIO_MAX_BYTES) return { problem: "Work samples must be under 25MB." };
+
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return { problem: "Could not read that file. Try again." };
+  }
+  const at = (offset: number, ...values: number[]) => values.every((value, index) => bytes[offset + index] === value);
+  if (at(0, 0x4d, 0x5a) || at(0, 0x7f, 0x45, 0x4c, 0x46) || at(0, 0xcf, 0xfa, 0xed, 0xfe) || at(0, 0xfe, 0xed, 0xfa, 0xcf) || at(0, 0x23, 0x21)) {
+    return { problem: "Executable programs cannot be uploaded." };
+  }
+
+  const ext = cleanedName.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf") {
+    if (!at(0, 0x25, 0x50, 0x44, 0x46, 0x2d)) return { problem: "That file is not a valid PDF." };
+    const text = new TextDecoder("latin1").decode(bytes);
+    if (!text.includes("%%EOF")) return { problem: "This PDF looks damaged. Upload it again." };
+    if (PDF_ACTIVE.test(pdfStructure(bytes))) return { problem: "This PDF has scripts or attachments in it. Upload a plain PDF." };
+    return { file };
+  }
+  if (ext === "docx") {
+    if (!at(0, 0x50, 0x4b, 0x03, 0x04) && !at(0, 0x50, 0x4b, 0x05, 0x06)) {
+      return { problem: "That file is not a valid Word (.docx) document." };
+    }
+    return { file };
+  }
+  if (ext === "doc") {
+    if (!at(0, 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1)) {
+      return { problem: "That file is not a valid Word (.doc) document." };
+    }
+    return { file };
+  }
+  const kind = sniff(bytes);
+  const expectedImage = ext === "jpg" || ext === "jpeg" ? "jpeg" : ext;
+  if (!kind || kind !== expectedImage) {
+    return { problem: "That image does not match its file extension." };
+  }
+  if (typeof createImageBitmap === "function") {
+    try {
+      return { file: await redrawImage(file) };
+    } catch {
+      return { problem: "Could not read that image. Save it again and retry." };
+    }
+  }
+  return { file };
+}

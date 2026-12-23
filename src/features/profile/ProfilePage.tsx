@@ -42,7 +42,7 @@ import { formatSize } from "@/features/resume/api";
 import { addPortfolioItem, fetchLevel, fetchPortfolio, openPortfolioFile, removePortfolioItem } from "./api";
 import { useSetupSteps } from "@/features/home/steps";
 import { profileBasicsSchema, safeHttpsUrlSchema, validateOrThrow } from "@/lib/validations";
-import { cleanName, cleanPhone, cleanText } from "@/lib/input-safety";
+import { checkPortfolioFile, cleanName, cleanPhone, cleanText } from "@/lib/input-safety";
 
 const L2_REVIEWS = 10;
 const L3_REVIEWS = 30;
@@ -112,21 +112,33 @@ export function ProfilePage() {
   });
 
   const addPortfolio = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const title = cleanText(portTitle, 120).trim();
-      if (title.length < 3) throw new Error("Add a short title (at least 3 characters).");
+      if (title.length < 3) {
+        toast.error("Add a short title (at least 3 characters).");
+        return null;
+      }
       const trimmedUrl = portUrl.trim();
-      if (!trimmedUrl && !portFile) throw new Error("Add a link or choose a file.");
+      if (!trimmedUrl && !portFile) {
+        toast.error("Add a link or choose a file.");
+        return null;
+      }
       if (trimmedUrl) {
         validateOrThrow(safeHttpsUrlSchema, trimmedUrl);
       }
-      if (portFile && portFile.size > 25 * 1024 * 1024) throw new Error("Files must be under 25MB.");
-      if (portFile && !/\.(pdf|png|jpe?g|webp|docx?)$/i.test(portFile.name)) {
-        throw new Error("Upload a PDF, image or Word document.");
+      let safeFile: File | null = null;
+      if (portFile) {
+        const checked = await checkPortfolioFile(portFile);
+        if ("problem" in checked) {
+          toast.error(checked.problem);
+          return null;
+        }
+        safeFile = checked.file;
       }
-      return addPortfolioItem({ title, url: portFile ? null : trimmedUrl || null, file: portFile });
+      return addPortfolioItem({ title, url: safeFile ? null : trimmedUrl || null, file: safeFile });
     },
-    onSuccess: () => {
+    onSuccess: (created) => {
+      if (!created) return;
       toast.success("Portfolio sample added.");
       setPortTitle("");
       setPortUrl("");
