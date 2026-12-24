@@ -1,4 +1,5 @@
 import { api } from "@/lib/api-client";
+import { withRouteFallback } from "@/lib/backend-capabilities";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 
@@ -102,12 +103,19 @@ export async function fetchResume(): Promise<ResumeState> {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => ({ ...demo.resume, links: [...demo.resume.links] }));
   }
-  const res = await api.get<{
+  type ResumeDto = {
     status?: string;
     file?: { name?: string; size?: number } | null;
     links?: unknown;
     reviewerNote?: string | null;
-  }>("/doer/resume");
+  };
+  // Not on the backend yet: nothing has been sent, so the step reads "none" and the
+  // upload says plainly that it is not available yet.
+  const res = await withRouteFallback<ResumeDto | null>(
+    "doer-resume",
+    () => api.get<ResumeDto>("/doer/resume"),
+    () => null,
+  );
   return {
     status: mapStatus(res?.status),
     file: res?.file?.name ? { name: safeFileName(res.file.name), size: Number(res.file.size ?? 0) } : null,

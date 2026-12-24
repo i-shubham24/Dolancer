@@ -1,7 +1,9 @@
 import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { normalizeDoerLevel } from "@/api/adapters";
+import { levelFromMe, normalizeDoerLevel, portfolioFromMe } from "@/api/adapters";
+import { fetchMe } from "@/api/me";
+import { withRouteFallback } from "@/lib/backend-capabilities";
 import { track } from "@/lib/analytics";
 import { portfolioFileForm, portfolioLinkBody } from "@/features/auth/api";
 import type { PortfolioItem } from "@/types/domain";
@@ -80,7 +82,15 @@ export async function fetchLevel(): Promise<ReturnType<typeof mapLevel>> {
     }));
   }
 
-  const mapped = mapLevel(await api.get<LevelApiDto>("/doer/level"));
+  const mapped = mapLevel(
+    await withRouteFallback(
+      "doer-level",
+      () => api.get<LevelApiDto>("/doer/level"),
+      // Backend today: level, completed count and average rating live on the profile
+      // that `/auth/me` returns; individual ratings are not exposed yet.
+      async (): Promise<LevelApiDto> => levelFromMe(await fetchMe()),
+    ),
+  );
   trackLevelChange(mapped.level, mapped.count);
   return mapped;
 }
@@ -117,8 +127,12 @@ export async function fetchPortfolio(): Promise<PortfolioItem[]> {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => demo.portfolio);
   }
-  const profile = await api.get<{ portfolio?: PortfolioDto[] }>("/doer/profile");
-  return mapPortfolio(profile?.portfolio);
+  const portfolio = await withRouteFallback(
+    "doer-profile",
+    async () => (await api.get<{ portfolio?: PortfolioDto[] }>("/doer/profile"))?.portfolio,
+    async (): Promise<PortfolioDto[]> => portfolioFromMe(await fetchMe()),
+  );
+  return mapPortfolio(portfolio);
 }
 
 export async function openPortfolioFile(id: string): Promise<void> {

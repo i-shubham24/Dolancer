@@ -96,6 +96,15 @@ const CATEGORY_MAP: Record<string, CategorySlug> = {
   "Research & Business": "research",
   other: "other",
   OTHER: "other",
+  // Backend discipline words on a doer's part (`project_doers.discipline`, defaulted from
+  // `CATEGORY_DISCIPLINE` in chat.constants.ts): Writing, Design, Media, Development,
+  // Automation, Marketing, Research, Other.
+  Writing: "writing",
+  Media: "creative",
+  Development: "it",
+  Automation: "ai",
+  Research: "research",
+  Other: "other",
   // SUB-001 config slugs (backend-tickets.md DM-001 mapping).
   "writing-content": "writing",
   "creative-media": "creative",
@@ -106,10 +115,31 @@ const CATEGORY_MAP: Record<string, CategorySlug> = {
   "Something Else": "other",
 };
 
+const CATEGORY_MAP_LOWER: Record<string, CategorySlug> = Object.fromEntries(
+  Object.entries(CATEGORY_MAP).map(([key, value]) => [key.toLowerCase(), value]),
+);
+
 export function normalizeCategorySlug(raw: string | undefined | null): CategorySlug {
   if (!raw || typeof raw !== "string") return "other";
-  const trimmed = raw.trim();
-  return CATEGORY_MAP[trimmed] ?? CATEGORY_MAP[trimmed.toUpperCase()] ?? "other";
+  // "Design Expert" and "design" read the same as "Design".
+  const trimmed = raw.trim().replace(/\s+expert$/i, "");
+  return (
+    CATEGORY_MAP[trimmed] ??
+    CATEGORY_MAP[trimmed.toUpperCase()] ??
+    CATEGORY_MAP_LOWER[trimmed.toLowerCase()] ??
+    "other"
+  );
+}
+
+/**
+ * A doer's part is labelled by its discipline ("Writing", "Media"...). The backend may
+ * leave it blank, and then the project's category (`CONTENT_WRITING`...) decides.
+ */
+export function partCategorySlug(discipline: string | null | undefined, category: string | null | undefined): CategorySlug {
+  const fromDiscipline = typeof discipline === "string" && discipline.trim() ? normalizeCategorySlug(discipline) : null;
+  if (fromDiscipline && fromDiscipline !== "other") return fromDiscipline;
+  const fromCategory = normalizeCategorySlug(category);
+  return fromCategory !== "other" ? fromCategory : (fromDiscipline ?? "other");
 }
 
 export function normalizeDoerLevel(raw: unknown): 1 | 2 | 3 {
@@ -126,4 +156,93 @@ export function normalizeAvailability(raw: unknown, fallbackBool?: boolean): Doe
     if (lower === "away") return "away";
   }
   return fallbackBool === false ? "busy" : "available";
+}
+
+/**
+ * `GET /auth/me` today (`auth.service.ts` getMe, `sanitizeUser`): the user row plus its
+ * `doerProfile`. Until the doer profile routes exist it is the only source of a doer's
+ * name, phone, skills, level and portfolio. Prisma decimals arrive as strings.
+ */
+export interface MeDoerProfileDto {
+  doerCode?: string | null;
+  fields?: string[] | null;
+  subCategories?: string[] | null;
+  experienceTier?: string | null;
+  yearsExperience?: number | null;
+  portfolioItems?: unknown;
+  verificationStatus?: string | null;
+  level?: number | string | null;
+  projectsCompleted?: number | null;
+  averageRating?: number | string | null;
+  availability?: string | null;
+}
+
+export interface MeDto {
+  id: string;
+  email: string;
+  role: string;
+  fullName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  name?: string | null;
+  phoneE164?: string | null;
+  timezone?: string | null;
+  status?: string | null;
+  doerProfile?: MeDoerProfileDto | null;
+}
+
+/** The doer profile fields the app reads, built from `/auth/me`. Country is not stored yet. */
+export function profileFromMe(me: MeDto | null | undefined): {
+  fullName: string | null;
+  whatsappE164: string | null;
+  country: null;
+  availability: string | null;
+} {
+  const fullName = me?.fullName?.trim() || [me?.firstName, me?.lastName].filter(Boolean).join(" ").trim() || null;
+  return {
+    fullName,
+    // Signup asks for one phone and uses it for WhatsApp too, so that is what it shows.
+    whatsappE164: me?.phoneE164 ?? null,
+    country: null,
+    availability: me?.doerProfile?.availability ?? null,
+  };
+}
+
+/** Skill selection (`fields`, `subCategories`) from `/auth/me`. */
+export function skillsFromMe(me: MeDto | null | undefined): { fields: string[]; subCategories: string[] } {
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+  return { fields: strings(me?.doerProfile?.fields), subCategories: strings(me?.doerProfile?.subCategories) };
+}
+
+/** Level card numbers from `/auth/me`. Ratings themselves are not exposed yet. */
+export function levelFromMe(me: MeDto | null | undefined): {
+  level: number | string | undefined;
+  projectsCompleted: number;
+  averageRating: number | null;
+} {
+  const profile = me?.doerProfile;
+  const avg = profile?.averageRating == null ? null : Number(profile.averageRating);
+  return {
+    level: profile?.level ?? undefined,
+    projectsCompleted: Number(profile?.projectsCompleted ?? 0) || 0,
+    averageRating: avg !== null && Number.isFinite(avg) ? avg : null,
+  };
+}
+
+/**
+ * `doerProfile.portfolioItems` is free JSON on the backend. Only entries with an id or an
+ * https link are kept, as link items; anything else is skipped rather than guessed at.
+ */
+export function portfolioFromMe(me: MeDto | null | undefined): Array<{ id: string; type: "link"; url: string; title: string }> {
+  const raw = me?.doerProfile?.portfolioItems;
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((entry, index) => {
+    if (!entry || typeof entry !== "object") return [];
+    const item = entry as Record<string, unknown>;
+    const url = typeof item.url === "string" ? item.url.trim() : "";
+    if (!/^https:\/\//i.test(url)) return [];
+    const title = typeof item.title === "string" && item.title.trim() ? item.title.trim() : "Work sample";
+    const id = typeof item.id === "string" && item.id ? item.id : `portfolio-${index}`;
+    return [{ id, type: "link" as const, url, title }];
+  });
 }

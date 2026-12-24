@@ -4,6 +4,7 @@ import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { normalizeCategorySlug, normalizeProjectStatus } from "@/api/adapters";
 import { TERMS_VERSION } from "@/features/auth/api";
+import { withRouteFallback } from "@/lib/backend-capabilities";
 import type { ProjectStatus } from "@/types/database";
 import type { PoolAttachment, PoolOffer } from "@/types/domain";
 
@@ -108,7 +109,13 @@ export async function fetchPool(input: {
   const qs = query.toString() ? `?${query.toString()}` : "";
 
   const [directRes, poolRes] = await Promise.all([
-    api.get<{ items?: OfferOrPoolDto[]; nextCursor?: string | null } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
+    // Offers (DO-007) are not on the backend yet: until they are, there are none to show,
+    // the same as the open pool below, rather than an error on every visit.
+    withRouteFallback(
+      "doer-offers",
+      () => api.get<{ items?: OfferOrPoolDto[]; nextCursor?: string | null } | OfferOrPoolDto[]>(`/doer/offers${qs}`),
+      () => [] as OfferOrPoolDto[],
+    ),
     api
       .get<{ items?: OfferOrPoolDto[] } | OfferOrPoolDto[]>(`/doer/pool${qs}`)
       // The open pool (DO-008) is a later fallback. Only "not there yet" is treated as

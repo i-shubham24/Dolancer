@@ -4,6 +4,8 @@ import { claimDeviceFor, purgeUserData } from "@/lib/session-purge";
 import {
   api,
   clearStoredSession,
+  getAccessToken,
+  hasRefreshToken,
   isDoerRole,
   onAuthSessionChange,
   readStoredSession,
@@ -66,6 +68,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     const bootstrap = async () => {
+      // Nothing to restore: no access token in memory and no refresh token in this tab
+      // (the backend has no cookie sessions yet), so skip the round trip that can only 401.
+      if (!getAccessToken() && !hasRefreshToken()) {
+        if (active) {
+          setSession(null);
+          setLoading(false);
+        }
+        return;
+      }
       try {
         // Always try /auth/me first (auto-refreshes via sessionStorage refresh token or HTTP-only cookie).
         const me = await api.get<AuthUser>("/auth/me");

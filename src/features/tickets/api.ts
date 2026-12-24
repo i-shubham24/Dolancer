@@ -155,6 +155,9 @@ export function ticketThread(row: TicketDto | null | undefined): TicketMessage[]
   return [];
 }
 
+/** Backend `CreateTicketDto` minimum lengths. */
+export const TICKET_MIN = { subject: 5, description: 10 } as const;
+
 export async function openTicket(input: {
   subject: string;
   category: string;
@@ -181,7 +184,12 @@ export async function openTicket(input: {
     });
   }
 
-  const res = await api.post<CreateTicketResponse>("/tickets", createTicketBody(input));
+  const body = createTicketBody(input);
+  // `CreateTicketDto` minimums (`@MinLength(5)` subject, `@MinLength(10)` description):
+  // say so here rather than send a request that can only come back as a 400.
+  if (body.subject.length < TICKET_MIN.subject) throw new Error(`Add a subject of at least ${TICKET_MIN.subject} characters.`);
+  if (body.description.length < TICKET_MIN.description) throw new Error(`Add a message of at least ${TICKET_MIN.description} characters.`);
+  const res = await api.post<CreateTicketResponse>("/tickets", body);
   const ticketId = createdTicketId(res);
   // The request succeeded, so the ticket exists. Never report a failure here, or the
   // doer retries and opens a duplicate; with no id, the list is the safe landing.

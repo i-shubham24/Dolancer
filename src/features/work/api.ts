@@ -3,7 +3,7 @@ import { toPaise } from "@/lib/paise";
 import { bucketStatuses } from "@/lib/status";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { normalizeCategorySlug, normalizeDoerStatus, normalizeProjectStatus } from "@/api/adapters";
+import { normalizeDoerStatus, normalizeProjectStatus, partCategorySlug } from "@/api/adapters";
 import type { DoerProjectStatus, ProjectStatus } from "@/types/database";
 import type { DoerProject, WorkBucket } from "@/types/domain";
 
@@ -109,7 +109,7 @@ export function mapProject(row: DoerProjectDto): DoerProject {
   return {
     id: row.id,
     projectId: row.projectId ?? row.id,
-    category: normalizeCategorySlug(row.discipline ?? row.category),
+    category: partCategorySlug(row.discipline, row.category),
     status,
     doerStatus,
     createdAt: row.createdAt,
@@ -143,8 +143,7 @@ export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> 
     );
   }
 
-  const res = await api.get<{ items?: DoerProjectDto[] } | DoerProjectDto[]>(`/doer/projects?bucket=${bucket}`);
-  const rows = Array.isArray(res) ? res : (res?.items ?? []);
+  const rows = await fetchProjectRows(bucket);
   // One bad row must not break the whole list.
   return rows
     .flatMap((row) => {
@@ -156,6 +155,32 @@ export async function fetchProjects(bucket: WorkBucket): Promise<DoerProject[]> 
     })
     .filter((project) => !UNPAID_PROJECT_STATUSES.has(project.status) && statuses.includes(project.status))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Largest page `GET /doer/projects` allows (`DoerProjectsQueryDto` `@Max(100)`). */
+const PROJECT_PAGE_SIZE = 100;
+/** Enough for any real doer; stops a runaway cursor from looping. */
+const MAX_PROJECT_PAGES = 10;
+
+/**
+ * `GET /doer/projects?bucket=&limit=&cursor=` returns `{ items, nextCursor }`, newest
+ * first, 50 a page by default. Every page is read so no work goes missing past the first.
+ */
+export async function fetchProjectRows(bucket: WorkBucket): Promise<DoerProjectDto[]> {
+  const rows: DoerProjectDto[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_PROJECT_PAGES; page += 1) {
+    const query = new URLSearchParams({ bucket, limit: String(PROJECT_PAGE_SIZE) });
+    if (cursor) query.set("cursor", cursor);
+    const res: { items?: DoerProjectDto[]; nextCursor?: string | null } | DoerProjectDto[] = await api.get(
+      `/doer/projects?${query.toString()}`,
+    );
+    if (Array.isArray(res)) return [...rows, ...res];
+    rows.push(...(res?.items ?? []));
+    cursor = typeof res?.nextCursor === "string" && res.nextCursor ? res.nextCursor : null;
+    if (!cursor) break;
+  }
+  return rows;
 }
 
 export async function fetchProject(projectId: string): Promise<DoerProject | null> {

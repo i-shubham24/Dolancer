@@ -22,6 +22,9 @@ export type RpcResult<T> =
   | { ok: false; kind: "rejected"; message: string }
   | { ok: false; kind: "error"; message: string };
 
+/** `ApiError.code` for a route the backend does not have (see `isRouteNotFoundMessage`). */
+export const ROUTE_NOT_FOUND = "ROUTE_NOT_FOUND";
+
 export class ApiError extends Error {
   status: number;
   code: string | null;
@@ -72,13 +75,24 @@ function writeRefreshToken(token: string | null): void {
  */
 let memorySession: AuthSession | null = null;
 
+/** True when this tab holds a refresh token, so a reload can restore the session. */
+export function hasRefreshToken(): boolean {
+  return Boolean(memorySession?.refreshToken ?? readRefreshToken());
+}
+
 /**
  * The short-lived signup token from `verify-code` (AUTH-002: a 30 minute JWT scoped to
  * signup only). It is kept in sessionStorage with its expiry so a reload during
  * onboarding does not lose it. It grants nothing but `POST /auth/signup`, and it is
  * removed as soon as signup succeeds, the user signs out, or it expires.
+ *
+ * The backend today issues no signup token: `verify-code` marks the email verified and
+ * `POST /auth/register` then creates the account without a password within 30 minutes.
+ * That case is kept here with an empty `token`, so onboarding still opens and knows
+ * which email was verified.
  */
 export interface SignupContext {
+  /** AUTH-002 signup token, or "" when the email was verified for `/auth/register`. */
   token: string;
   email: string;
   expiresAt: number;
@@ -206,8 +220,11 @@ async function executeRefresh(): Promise<string | null> {
   if (env.demoMode || !env.apiBaseUrl) return null;
   const current = memorySession;
   const refreshToken = current?.refreshToken ?? readRefreshToken();
+  // `RefreshTokenDto` requires `refreshToken` and the backend has no cookie sessions yet
+  // (AUTH-003), so without a token there is nothing to send: an empty body is a 400.
+  if (!refreshToken) return null;
   try {
-    const body = refreshToken ? JSON.stringify({ refreshToken }) : "{}";
+    const body = JSON.stringify({ refreshToken });
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     const xsrf = readXsrfToken();
     if (xsrf) headers["X-CSRF-Token"] = xsrf;
@@ -253,7 +270,9 @@ async function executeRefresh(): Promise<string | null> {
 
     setStoredSession({
       accessToken: payload.accessToken,
-      refreshToken: payload.refreshToken ?? current?.refreshToken ?? null,
+      // The backend answers refresh with `{ accessToken }` only and keeps the same refresh
+      // token valid, so the one just sent is kept (after a reload it is not in memory).
+      refreshToken: payload.refreshToken ?? refreshToken,
       user,
     });
     return payload.accessToken;
@@ -310,8 +329,27 @@ function parseRetryAfter(header: string | null): number | undefined {
   return undefined;
 }
 
+/** Shown when the app calls a route the backend does not have yet. */
+export const NOT_AVAILABLE_YET = "This is not available yet. Please try again later.";
+
+/**
+ * NestJS answers a route it does not have with 404 `"Cannot GET /api/v1/..."`. That is
+ * told apart from a missing record (also 404) so callers can fall back or say plainly
+ * that the feature is not there yet.
+ */
+export function isRouteNotFoundMessage(message: unknown): boolean {
+  return typeof message === "string" && /^Cannot (GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \//.test(message.trim());
+}
+
 async function parseErrorResponse(response: Response): Promise<ApiError> {
-  if (response.status === 403 || response.status === 404) {
+  if (response.status === 404) {
+    const payload = (await response.json().catch(() => null)) as { message?: unknown } | null;
+    if (isRouteNotFoundMessage(payload?.message)) {
+      return new ApiError(404, NOT_AVAILABLE_YET, ROUTE_NOT_FOUND);
+    }
+    return new ApiError(404, "We couldn't find that.", null);
+  }
+  if (response.status === 403) {
     return new ApiError(response.status, "We couldn't find that.", null);
   }
   if (response.status === 429) {

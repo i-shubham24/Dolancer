@@ -336,8 +336,9 @@ describe("P0: sign-in and onboarding contracts", () => {
     expect(requestCodeBody("doer@example.com", true).purpose).toBe("DOLANCER_SIGNUP");
   });
 
-  it("DL-01: a new email with no signup token gets an honest not-available error", async () => {
-    // Backend today (`auth.service.ts` verifyCode, new email): no token.
+  it("DL-01: a new email with no signup token opens onboarding for /auth/register", async () => {
+    // Backend main 78eb657 (`auth.service.ts` verifyCode, new email): no token. The email is
+    // verified and passwordless `POST /auth/register` accepts it for 30 minutes.
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -347,7 +348,10 @@ describe("P0: sign-in and onboarding contracts", () => {
         }),
       ),
     );
-    await expect(verifyEmailOtp("new@example.com", "123456", true)).rejects.toThrow(SIGNUP_NOT_AVAILABLE);
+    await expect(verifyEmailOtp("new@example.com", "123456", true)).resolves.toEqual({ status: "needs_signup" });
+    expect(getSignupContext()).toEqual(expect.objectContaining({ token: "", email: "new@example.com" }));
+    expect(SIGNUP_NOT_AVAILABLE).toMatch(/not available yet/);
+    clearSignupContext();
     vi.unstubAllGlobals();
   });
 

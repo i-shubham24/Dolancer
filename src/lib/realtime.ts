@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { io, type Socket } from "socket.io-client";
-import { getAccessToken, onAuthSessionChange } from "./api-client";
+import { getAccessToken, onAuthSessionChange, refreshAccessToken } from "./api-client";
 import { isDemo } from "./demo-mode";
 import { env } from "./env";
 
@@ -21,14 +21,25 @@ const MESSAGE_EVENTS = [
   "moderation:held",
   "moderation:resolved",
 ] as const;
-const PROJECT_EVENT = "doer-project:updated";
+/**
+ * Project changes. The backend gateway emits `project:updated` `{ projectId, projectCode,
+ * status, readOnly }` to the project's rooms and `chat:access-revoked` `{ projectId }` to a
+ * doer taken off a project (chat-realtime.service.ts ChatEvents). `doer-project:updated`
+ * is the planned doer event (PRJ-011), kept so it works the day it ships.
+ */
+const PROJECT_EVENTS = ["project:updated", "chat:access-revoked", "doer-project:updated"] as const;
 const GLOBAL_EVENTS = [
   "notification:new",
   "offer:new",
   "offer:withdrawn",
   "offer:expired",
-  "doer-project:updated",
+  ...PROJECT_EVENTS,
 ] as const;
+
+/** `chat:error` `{ status: 401 }` means the handshake token was refused or expired. */
+export function chatErrorNeedsRefresh(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === "object" && (payload as { status?: unknown }).status === 401);
+}
 
 let socket: Socket | null = null;
 const roomCounts = new Map<string, number>();
@@ -82,16 +93,26 @@ function getSocket(): Socket | null {
       });
     }
 
-    socket.on(PROJECT_EVENT, (payload: unknown) => {
-      const projectId = extractProjectId(payload);
-      if (projectId) {
-        for (const listener of projectListeners.get(projectId) ?? []) listener();
-      } else {
-        for (const listeners of projectListeners.values()) {
-          for (const listener of listeners) listener();
+    for (const event of PROJECT_EVENTS) {
+      socket.on(event, (payload: unknown) => {
+        const projectId = extractProjectId(payload);
+        if (projectId) {
+          for (const listener of projectListeners.get(projectId) ?? []) listener();
+        } else {
+          for (const listeners of projectListeners.values()) {
+            for (const listener of listeners) listener();
+          }
         }
-      }
-      for (const listener of globalListeners) listener(PROJECT_EVENT, payload);
+        for (const listener of globalListeners) listener(event, payload);
+      });
+    }
+
+    // The gateway answers a bad or expired token with `chat:error` `{ status: 401 }` and
+    // then drops the connection, which Socket.IO does not retry on its own. Refreshing
+    // the access token reconnects through the session listener below; if the refresh
+    // fails the session is cleared and the socket closed.
+    socket.on("chat:error", (payload: unknown) => {
+      if (chatErrorNeedsRefresh(payload)) void refreshAccessToken();
     });
 
     for (const event of ["notification:new", "offer:new", "offer:withdrawn", "offer:expired"] as const) {
@@ -165,7 +186,7 @@ export function useThreadStream(projectId: string | null, onMessage: (payload: u
   }, [projectId, onMessage]);
 }
 
-/** Project status/workspace updates (`doer-project:updated`). */
+/** Project status/workspace updates (`project:updated`, `chat:access-revoked`). */
 export function useProjectChanges(projectId: string | null, onChange: () => void) {
   useEffect(() => {
     if (isDemo() || !projectId) return;

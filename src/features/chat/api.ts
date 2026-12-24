@@ -3,6 +3,9 @@ import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
 import { fetchProjects } from "@/features/work/api";
 import { taskTitle } from "@/lib/task-title";
+import { withRouteFallback } from "@/lib/backend-capabilities";
+import { normalizeCategorySlug, normalizeProjectStatus } from "@/api/adapters";
+import type { DoerProject } from "@/types/domain";
 import type { ProjectStatus } from "@/types/database";
 
 export type BackendMessageStatus = "sent" | "in_review" | "blocked" | "sending" | "removed";
@@ -372,8 +375,17 @@ export async function fetchInbox(): Promise<InboxThread[]> {
     });
   }
 
-  const [active, closed] = await Promise.all([fetchProjects("active"), fetchProjects("closed")]);
+  const [active, closed, inbox] = await Promise.all([
+    fetchProjects("active"),
+    fetchProjects("closed"),
+    withRouteFallback(
+      "chat-inbox",
+      async () => (await api.get<InboxResponseDto>("/chat/inbox"))?.items ?? [],
+      () => null,
+    ),
+  ]);
   const projects = [...active, ...closed];
+  if (inbox) return mapInboxThreads(inbox, projects);
   if (projects.length === 0) return [];
 
   const chats = await Promise.all(
@@ -403,5 +415,77 @@ export async function fetchInbox(): Promise<InboxThread[]> {
       last,
       updatedAt: last?.createdAt ?? project.updatedAt,
     }))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+/**
+ * `GET /chat/inbox` row (`chat-inbox.service.ts` InboxItem). For a doer the title is
+ * always null (BR-001) and `workId` is their own part id. One row per channel.
+ */
+export interface InboxItemDto {
+  projectId: string;
+  projectCode?: string;
+  title?: string | null;
+  category?: string;
+  status?: string;
+  channel?: "client" | "internal" | string;
+  last?: {
+    id: string;
+    kind?: "message" | "system";
+    senderLabel?: string | null;
+    isOwn?: boolean;
+    preview?: string;
+    createdAt: string;
+  } | null;
+  unreadCount?: number;
+  updatedAt?: string;
+  workId?: string;
+}
+
+interface InboxResponseDto {
+  items?: InboxItemDto[];
+  totalUnread?: number;
+}
+
+/**
+ * Builds the doer inbox from `/chat/inbox` in one request instead of one per project.
+ * The doer app's conversation is the internal supervisor thread, so only those rows are
+ * used. The doer's own work rows supply the task name and working link; a thread with no
+ * matching row (for example a part that was removed) still shows, named by its category.
+ */
+export function mapInboxThreads(items: InboxItemDto[], projects: DoerProject[]): InboxThread[] {
+  const byWorkId = new Map(projects.map((project) => [project.id, project]));
+  const byProjectId = new Map(projects.map((project) => [project.projectId, project]));
+  return items
+    .filter((item) => item && typeof item.projectId === "string" && (item.channel ?? "internal") === "internal")
+    .map((item): InboxThread => {
+      const project = (item.workId ? byWorkId.get(item.workId) : undefined) ?? byProjectId.get(item.projectId);
+      const category = project?.category ?? normalizeCategorySlug(item.category);
+      const last: ChatMessage | null = item.last
+        ? {
+            id: item.last.id,
+            authorId: "",
+            body: item.last.preview ?? "",
+            createdAt: item.last.createdAt,
+            kind: item.last.kind === "system" ? "system" : "message",
+            isOwn: Boolean(item.last.isOwn),
+            senderLabel: item.last.senderLabel ?? null,
+            state: "delivered",
+          }
+        : null;
+      return {
+        id: item.projectId,
+        kind: "project",
+        title: project ? taskTitle(project) : taskTitle({ brief: null, category }),
+        category,
+        projectId: item.projectId,
+        workId: item.workId ?? project?.id ?? null,
+        offerId: null,
+        status: project?.status ?? (item.status ? normalizeProjectStatus(item.status) : null),
+        workingDocUrl: project?.workingDocUrl ?? null,
+        last,
+        updatedAt: item.updatedAt ?? last?.createdAt ?? project?.updatedAt ?? new Date(0).toISOString(),
+      };
+    })
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

@@ -15,6 +15,7 @@ import {
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoAuth, loadDemoData } from "@/lib/demo-load";
 import { skillSlug } from "@/features/skills/catalog";
+import { isRouteMissing, withRouteFallback } from "@/lib/backend-capabilities";
 
 export const TERMS_VERSION = "dolancer-tos-2026-12";
 export const PRIVACY_VERSION = "dolancer-privacy-2026-12";
@@ -23,9 +24,9 @@ export const NON_DOER_ERROR = "This account can't be used on Dolancer.";
 /**
  * Auth flows targeting NestJS `/api/v1/auth/*` and `/api/v1/doer/profile`.
  *
- * Sign-in uses email OTP (`LOGIN` / `DOLANCER_SIGNUP`). Google social sign-in checks
- * `/auth/social` and handles `501 Not Implemented` gracefully until server-side ID
- * token verification lands.
+ * Sign-in uses email OTP (`LOGIN` / `DOLANCER_SIGNUP`). A new email signs up with
+ * passwordless `POST /auth/register`. Google sign-in is not offered until the backend
+ * verifies ID tokens.
  */
 
 /**
@@ -64,6 +65,73 @@ export type VerifyOtpResult = { status: "authenticated" } | { status: "needs_sig
 
 export const SIGNUP_NOT_AVAILABLE = "Creating a new account with an email code is not available yet. Please try again later.";
 
+/** How long a verified email may create an account (backend `EMAIL_VERIFIED_TTL_MS`). */
+export const EMAIL_VERIFIED_SIGNUP_SECONDS = 30 * 60;
+
+/** Backend `RegisterDto` fields a doer signup sends (`auth.service.ts` register, no password). */
+export interface RegisterDoerBody {
+  email: string;
+  role: "DOER";
+  fullName: string;
+  phoneE164: string;
+  dateOfBirth: string;
+  timezone: string;
+  fields: string[];
+  subCategories: string[];
+  experienceTier: "NEW" | "INTERMEDIATE" | "EXPERIENCED" | "EXPERT";
+  yearsExperience: number;
+}
+
+/**
+ * `POST /auth/register` body for a doer whose email was just verified with a code.
+ * Only `RegisterDto` fields: WhatsApp, country, consent versions and a referral code
+ * have no field there yet and would be a 400 (docs/BACKEND-ASKS.md, AUTH-002).
+ */
+export function registerDoerBody(input: {
+  email: string;
+  fullName: string;
+  phoneE164: string;
+  dateOfBirth: string;
+  timezone: string;
+  fields: string[];
+  subCategories: string[];
+  experienceTier: RegisterDoerBody["experienceTier"];
+  yearsExperience: number;
+}): RegisterDoerBody {
+  return {
+    email: input.email.trim().toLowerCase(),
+    role: "DOER",
+    fullName: input.fullName.trim(),
+    phoneE164: input.phoneE164,
+    dateOfBirth: input.dateOfBirth,
+    timezone: input.timezone,
+    fields: input.fields,
+    subCategories: input.subCategories,
+    experienceTier: input.experienceTier,
+    yearsExperience: Math.max(0, Math.trunc(input.yearsExperience)),
+  };
+}
+
+interface AuthTokensResponse {
+  accessToken?: string;
+  refreshToken?: string | null;
+  user?: AuthUser;
+}
+
+function storeSignupSession(res: AuthTokensResponse | null | undefined): boolean {
+  if (!res?.accessToken || !res.user) return false;
+  if (!isDoerRole(res.user.role)) {
+    clearStoredSession();
+    throw new Error(NON_DOER_ERROR);
+  }
+  setStoredSession({
+    accessToken: res.accessToken,
+    refreshToken: res.refreshToken ?? null,
+    user: { ...res.user, mfaVerified: true },
+  });
+  return true;
+}
+
 export async function verifyEmailOtp(
   email: string,
   token: string,
@@ -84,7 +152,10 @@ export async function verifyEmailOtp(
       setSignupContext(res.signupToken, email, res.expiresInSeconds);
       return { status: "needs_signup" };
     }
-    throw new Error(SIGNUP_NOT_AVAILABLE);
+    // Backend today: no token. The email is now verified and `POST /auth/register`
+    // accepts a passwordless doer signup for it within 30 minutes (EMAIL_VERIFIED_TTL_MS).
+    setSignupContext("", email, EMAIL_VERIFIED_SIGNUP_SECONDS);
+    return { status: "needs_signup" };
   }
 
   if (!res?.accessToken) {
@@ -120,24 +191,15 @@ export async function verifyEmailOtp(
   return { status: "authenticated" };
 }
 
+export const GOOGLE_NOT_AVAILABLE = "Google sign-in is coming soon. Please sign in with your email code above.";
+
+/**
+ * `POST /auth/social` takes `{ provider, idToken }` from Google's own sign-in, which the
+ * app does not load, and the backend answers 501 until it verifies ID tokens. There is no
+ * redirect flow to start, so nothing is sent: a body without `idToken` is a 400.
+ */
 export async function signInWithGoogle(): Promise<void> {
-  try {
-    const res = await api.post<{ url?: string }>(
-      "/auth/social",
-      { provider: "google" },
-      { skipAuth: true, skipRefresh: true },
-    );
-    if (res?.url) {
-      window.location.assign(res.url);
-      return;
-    }
-    throw new Error("Google sign-in is not available yet. Use an email code above.");
-  } catch (cause) {
-    if (cause instanceof ApiError && (cause.status === 501 || cause.status === 404)) {
-      throw new Error("Google sign-in is coming soon. Please sign in with your email code above.");
-    }
-    throw cause;
-  }
+  throw new Error(GOOGLE_NOT_AVAILABLE);
 }
 
 export async function forgotPassword(email: string): Promise<void> {
@@ -180,11 +242,11 @@ export async function signOut(): Promise<void> {
   const headers: Record<string, string> = {};
   if (current?.accessToken) headers.Authorization = `Bearer ${current.accessToken}`;
   try {
-    await api.post(
-      "/auth/logout",
-      current?.refreshToken ? { refreshToken: current.refreshToken } : {},
-      { skipRefresh: true, headers },
-    );
+    // `POST /auth/logout` requires `{ refreshToken }` (RefreshTokenDto); without one there
+    // is nothing to revoke and an empty body would be a 400.
+    if (current?.refreshToken) {
+      await api.post("/auth/logout", { refreshToken: current.refreshToken }, { skipRefresh: true, headers });
+    }
   } catch {
     // Always clear client session even if the server request fails.
   } finally {
@@ -284,12 +346,19 @@ export async function completeDoerSignup(input: {
   }
 
   const signup = getSignupContext();
-  if (signup) {
-    const res = await api.post<{
-      accessToken?: string;
-      refreshToken?: string | null;
-      user?: AuthUser;
-    }>(
+  if (signup && !signup.token) {
+    // Backend today: passwordless `POST /auth/register` for the email verified a moment
+    // ago. It creates the DOER account with its profile (fields, sub-categories,
+    // experience) and answers with tokens, so no profile PATCH is needed afterwards.
+    const res = await api.post<AuthTokensResponse>(
+      "/auth/register",
+      registerDoerBody({ ...input, email: signup.email }),
+      { skipAuth: true, skipRefresh: true },
+    );
+    clearSignupContext();
+    if (!storeSignupSession(res)) throw new Error("Could not complete sign-up. Please sign in with your email.");
+  } else if (signup) {
+    const res = await api.post<AuthTokensResponse>(
       "/auth/signup",
       signupBody(input),
       {
@@ -299,49 +368,69 @@ export async function completeDoerSignup(input: {
       },
     );
     clearSignupContext();
-    if (res?.accessToken && res?.user) {
-      if (!isDoerRole(res.user.role)) {
-        clearStoredSession();
-        throw new Error(NON_DOER_ERROR);
-      }
-      setStoredSession({
-        accessToken: res.accessToken,
-        refreshToken: res.refreshToken ?? null,
-        user: res.user,
-      });
-    } else {
-      await refreshAccessToken();
-    }
+    if (!storeSignupSession(res)) await refreshAccessToken();
+    await saveOnboardingProfile(input);
   } else {
-    try {
-      await setMyCountry(input.country);
-    } catch (cause) {
-      if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
-    }
-    await api.post("/doer/terms/accept", {
-      documentVersion: TERMS_VERSION,
-      privacyVersion: PRIVACY_VERSION,
+    await ignoreMissingRoute(async () => {
+      try {
+        await setMyCountry(input.country);
+      } catch (cause) {
+        if (!(cause instanceof ApiError && cause.status === 409)) throw cause;
+      }
     });
+    await ignoreMissingRoute(() =>
+      api.post("/doer/terms/accept", {
+        documentVersion: TERMS_VERSION,
+        privacyVersion: PRIVACY_VERSION,
+      }),
+    );
+    await saveOnboardingProfile(input);
   }
 
-  // DO-001 PATCH: only the planned fields. Fields and sub-categories are config slugs.
-  await api.patch("/doer/profile", {
-    fullName: input.fullName,
-    whatsappE164: input.whatsappE164 || input.phoneE164,
-    timezone: input.timezone,
-    fields: input.fields,
-    subCategories: input.subCategories,
-    experienceTier: input.experienceTier,
-    yearsExperience: input.yearsExperience,
-  });
-
-  // DO-002: a link is JSON `{ type: "link", url, title }`; a file is multipart.
+  // DO-002: a link is JSON `{ type: "link", url, title }`; a file is multipart. The
+  // backend has no portfolio route yet, so a missing route does not undo the signup
+  // that already succeeded (docs/BACKEND-ASKS.md).
   if (input.portfolioUrl) {
-    await api.post("/doer/portfolio", portfolioLinkBody(input.portfolioUrl, "Work sample"));
+    const url = input.portfolioUrl;
+    await ignoreMissingRoute(() => api.post("/doer/portfolio", portfolioLinkBody(url, "Work sample")));
   }
   if (input.portfolioFile) {
-    await api.upload("/doer/portfolio", portfolioFileForm(input.portfolioFile, input.portfolioFile.name));
+    const file = input.portfolioFile;
+    await ignoreMissingRoute(() => api.upload("/doer/portfolio", portfolioFileForm(file, file.name)));
   }
+}
+
+/** Runs a call to a planned route; a route the backend does not have yet is skipped. */
+async function ignoreMissingRoute(call: () => Promise<unknown>): Promise<void> {
+  try {
+    await call();
+  } catch (cause) {
+    if (!isRouteMissing(cause)) throw cause;
+  }
+}
+
+/** DO-001 PATCH: only the planned fields. Fields and sub-categories are config slugs. */
+async function saveOnboardingProfile(input: {
+  fullName: string;
+  phoneE164: string;
+  whatsappE164?: string | null;
+  timezone: string;
+  fields: string[];
+  subCategories: string[];
+  experienceTier: RegisterDoerBody["experienceTier"];
+  yearsExperience: number;
+}): Promise<void> {
+  await ignoreMissingRoute(() =>
+    api.patch("/doer/profile", {
+      fullName: input.fullName,
+      whatsappE164: input.whatsappE164 || input.phoneE164,
+      timezone: input.timezone,
+      fields: input.fields,
+      subCategories: input.subCategories,
+      experienceTier: input.experienceTier,
+      yearsExperience: input.yearsExperience,
+    }),
+  );
 }
 
 /** DO-002 link body. */
@@ -429,7 +518,19 @@ export async function updateProfileBasics(input: {
       demo.profile.whatsapp = body.whatsappE164 ?? null;
     });
   }
-  await api.patch("/doer/profile", body);
+  await withRouteFallback(
+    "doer-profile-write",
+    () => api.patch("/doer/profile", body),
+    // Backend today: no doer profile route, but `PUT /users/me/personal-info` is open to
+    // every role and takes `fullName` and `phoneE164`. The app shows that phone as the
+    // WhatsApp number (see `profileFromMe`), so it is saved back to the same field.
+    () => api.put("/users/me/personal-info", personalInfoBody(body)),
+  );
+}
+
+/** `UpdatePersonalInfoDto` body for the name and WhatsApp edit. */
+export function personalInfoBody(body: { fullName: string; whatsappE164?: string }): { fullName: string; phoneE164?: string } {
+  return body.whatsappE164 ? { fullName: body.fullName, phoneE164: body.whatsappE164 } : { fullName: body.fullName };
 }
 
 /**

@@ -2,7 +2,9 @@ import { api } from "@/lib/api-client";
 import { toPaise } from "@/lib/paise";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { normalizeAvailability } from "@/api/adapters";
+import { normalizeAvailability, profileFromMe } from "@/api/adapters";
+import { fetchMe } from "@/api/me";
+import { withRouteFallback } from "@/lib/backend-capabilities";
 import { fetchProjects } from "@/features/work/api";
 import { fetchEarningsSummary as fetchEarningsFromApi } from "@/features/earnings/api";
 import { fetchPool } from "@/features/pool/api";
@@ -27,7 +29,7 @@ export async function fetchProfile(): Promise<ProfileRow & { availability?: "ava
     }));
   }
 
-  const row = await api.get<ProfileDto>("/doer/profile");
+  const row = await fetchDoerProfile();
   const availability = normalizeAvailability(row?.availability);
   return {
     full_name: row?.fullName ?? null,
@@ -36,6 +38,15 @@ export async function fetchProfile(): Promise<ProfileRow & { availability?: "ava
     available: availability === "available",
     availability,
   };
+}
+
+/** `GET /doer/profile`, or the same fields from `/auth/me` while that route is missing. */
+async function fetchDoerProfile(): Promise<ProfileDto> {
+  return withRouteFallback(
+    "doer-profile",
+    () => api.get<ProfileDto>("/doer/profile"),
+    async () => profileFromMe(await fetchMe()),
+  );
 }
 
 export async function setAvailability(next: "available" | "busy" | "away" | boolean): Promise<void> {

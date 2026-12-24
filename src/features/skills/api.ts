@@ -1,7 +1,10 @@
 import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { areaSlug } from "./catalog";
+import { SKILL_AREAS, areaSlug, skillSlug } from "./catalog";
+import { skillsFromMe } from "@/api/adapters";
+import { fetchMe } from "@/api/me";
+import { withRouteFallback } from "@/lib/backend-capabilities";
 
 export interface SkillOption {
   /** Sub-category slug (SUB-001), e.g. `blog-writing`. */
@@ -81,10 +84,32 @@ export async function fetchSkills(): Promise<SkillOption[]> {
   }
 
   const [config, profile] = await Promise.all([
-    api.get<ConfigCategoriesDto>("/config/categories"),
-    api.get<DoerProfileSkillsDto>("/doer/profile"),
+    withRouteFallback(
+      "config-categories",
+      () => api.get<ConfigCategoriesDto>("/config/categories"),
+      localCategories,
+    ),
+    withRouteFallback(
+      "doer-profile",
+      () => api.get<DoerProfileSkillsDto>("/doer/profile"),
+      async (): Promise<DoerProfileSkillsDto> => skillsFromMe(await fetchMe()),
+    ),
   ]);
   return mapSkillOptions(config, profile);
+}
+
+/**
+ * The app's own list in the config-categories shape, with the same slugs, used while the
+ * backend has no categories route. Signup stores these slugs, so they match on read.
+ */
+export function localCategories(): ConfigCategoriesDto {
+  return {
+    categories: SKILL_AREAS.map((area) => ({
+      slug: areaSlug(area.name),
+      name: area.name,
+      subCategories: area.skills.map((name) => ({ slug: skillSlug(name), name })),
+    })),
+  };
 }
 
 async function persistSkillSelection(skillId: string, add: boolean): Promise<void> {

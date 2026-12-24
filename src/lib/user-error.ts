@@ -14,6 +14,10 @@ export function toUserError(cause: unknown, fallback: string): string {
   const lowered = raw.toLowerCase();
   if (!lowered) return fallback;
 
+  // Our own copy for a feature the backend does not have yet (NOT_AVAILABLE_YET and the
+  // per-feature "... not available yet" messages): plain and safe to show as written.
+  if (lowered.includes("not available yet")) return raw;
+
   if (
     lowered.includes("failed to fetch") ||
     lowered.includes("networkerror") ||
