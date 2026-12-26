@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { MarketingLayout } from "@/features/marketing/MarketingLayout";
 import { LandingPage } from "@/features/marketing/LandingPage";
-import { ProtectedRoute, SignupRoute } from "./ProtectedRoute";
+import { GuestOnlyRoute, ProtectedRoute, SignupRoute } from "./ProtectedRoute";
 import { RouteError } from "./RouteError";
 import { NotFoundPage } from "./NotFoundPage";
 import { applySeo } from "./apply-seo";
@@ -144,8 +144,8 @@ export const router = createBrowserRouter([
     element: layout(<AuthLayout />),
     errorElement: <RouteError />,
     children: [
-      { path: "/sign-in", element: page(<SignInPage mode="sign-in" />) },
-      { path: "/sign-up", element: page(<SignInPage mode="sign-up" />) },
+      { path: "/sign-in", element: <GuestOnlyRoute>{page(<SignInPage mode="sign-in" />)}</GuestOnlyRoute> },
+      { path: "/sign-up", element: <GuestOnlyRoute>{page(<SignInPage mode="sign-up" />)}</GuestOnlyRoute> },
       { path: "/auth/callback", element: page(<AuthCallbackPage />) },
       {
         path: "/onboarding/country",

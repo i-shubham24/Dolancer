@@ -19,19 +19,19 @@ const buttonVariants = cva(
       variants: {
         variant: {
           primary:
-            "bg-primary text-inverse shadow-soft-md hover:bg-primary-hover hover:-translate-y-0.5 hover:shadow-soft-lg active:translate-y-0",
+            "bg-primary text-inverse shadow-soft-md hover:bg-primary-hover hover:shadow-soft-lg",
           outline:
-            "border-line-card bg-surface text-ink shadow-soft-sm hover:-translate-y-0.5 hover:bg-hover hover:shadow-soft-md active:translate-y-0",
+            "border-line-card bg-surface text-ink shadow-soft-sm hover:bg-hover hover:shadow-soft-md",
           secondary:
-            "bg-secondary text-inverse shadow-soft-md hover:bg-secondary-hover hover:-translate-y-0.5 hover:shadow-soft-lg active:translate-y-0",
+            "bg-secondary text-inverse shadow-soft-md hover:bg-secondary-hover hover:shadow-soft-lg",
           neutral:
-            "bg-surface-2 text-ink border border-line-card shadow-soft-sm hover:bg-hover hover:-translate-y-0.5 hover:shadow-soft-md active:translate-y-0",
+            "bg-surface-2 text-ink border border-line-card shadow-soft-sm hover:bg-hover hover:shadow-soft-md",
           dark:
-            "bg-ink text-inverse shadow-soft-md hover:-translate-y-0.5 hover:shadow-soft-lg active:translate-y-0",
+            "bg-ink text-inverse shadow-soft-md hover:shadow-soft-lg",
           ghost:
             "border-transparent bg-transparent text-ink shadow-none hover:bg-surface hover:shadow-soft-sm",
           danger:
-            "bg-danger-bg text-danger-ink shadow-soft-sm hover:-translate-y-0.5 hover:shadow-soft-md active:translate-y-0",
+            "bg-danger-bg text-danger-ink shadow-soft-sm hover:shadow-soft-md",
         },
         size: {
           sm: "min-h-[44px] px-4 py-2 text-xs",

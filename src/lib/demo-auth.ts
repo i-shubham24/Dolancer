@@ -37,18 +37,33 @@ const authListeners = new Set<(session: AuthSession | null) => void>();
 
 function readSignedIn(): boolean {
   try {
-    return sessionStorage.getItem(SIGNED_IN_KEY) === "true";
+    if (typeof sessionStorage !== "undefined" && sessionStorage.getItem(SIGNED_IN_KEY) === "true") {
+      return true;
+    }
   } catch {
-    return false;
+    // Ignore restricted sessionStorage.
   }
+  if (typeof document !== "undefined") {
+    return /(?:^|;\s*)dolancer\.demo\.signedIn=1(?:;|$)/.test(document.cookie);
+  }
+  return false;
 }
 
 function writeSignedIn(signedIn: boolean): void {
   try {
-    if (signedIn) sessionStorage.setItem(SIGNED_IN_KEY, "true");
-    else sessionStorage.removeItem(SIGNED_IN_KEY);
+    if (typeof sessionStorage !== "undefined") {
+      if (signedIn) sessionStorage.setItem(SIGNED_IN_KEY, "true");
+      else sessionStorage.removeItem(SIGNED_IN_KEY);
+    }
   } catch {
-    // Storage can be blocked. The session then lasts until the next reload.
+    // Storage can be blocked.
+  }
+  if (typeof document !== "undefined") {
+    if (signedIn) {
+      document.cookie = `${SIGNED_IN_KEY}=1; Path=/; Max-Age=604800; SameSite=Lax`;
+    } else {
+      document.cookie = `${SIGNED_IN_KEY}=; Path=/; Max-Age=0; SameSite=Lax`;
+    }
   }
 }
 

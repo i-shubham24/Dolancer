@@ -1,10 +1,11 @@
-import { Navigate, useLocation } from "react-router-dom";
+import { Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/providers/AuthProvider";
 import { SkeletonCard, SkeletonTile } from "@/components/brutal/Skeleton";
 import { MfaGate } from "@/features/auth/MfaGate";
 import { signOut } from "@/features/auth/api";
 import { getSignupContext } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
+import { safeNext } from "@/lib/safe-next";
 import { Button } from "@/components/ui/button";
 import { AlertTriangle, Ban } from "lucide-react";
 
@@ -90,4 +91,22 @@ export function SignupRoute({ children }: { children: React.ReactNode }) {
   // No session and no signup token (or it expired): start again from the email step.
   const next = new URLSearchParams(location.search).get("next");
   return <Navigate to={next ? `/sign-up?next=${encodeURIComponent(next)}` : "/sign-up"} replace />;
+}
+
+/** Redirects already-authenticated users straight to the dashboard instead of showing Login/Sign-Up. */
+export function GuestOnlyRoute({ children }: { children: React.ReactNode }) {
+  const { session, loading } = useAuth();
+  const [params] = useSearchParams();
+
+  if (loading) {
+    return (
+      <div className="w-full max-w-lg py-6">
+        <SkeletonCard />
+      </div>
+    );
+  }
+  if (session) {
+    return <Navigate to={safeNext(params.get("next"))} replace />;
+  }
+  return <>{children}</>;
 }

@@ -52,9 +52,9 @@ export const StitchButton = forwardRef<HTMLButtonElement, ButtonHTMLAttributes<H
         "inline-flex min-h-12 items-center justify-center gap-2 rounded-full px-6 text-sm font-bold transition-all duration-200 ease-spring select-none",
         "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-secondary",
         variant === "primary" &&
-          "bg-primary text-inverse shadow-soft-md hover:-translate-y-0.5 hover:bg-primary-hover hover:shadow-soft-lg active:translate-y-0",
+          "bg-primary text-inverse shadow-soft-md hover:bg-primary-hover hover:shadow-soft-lg",
         variant === "outline" &&
-          "border border-line-card bg-surface text-ink shadow-soft-sm hover:-translate-y-0.5 hover:bg-hover hover:shadow-soft-md active:translate-y-0",
+          "border border-line-card bg-surface text-ink shadow-soft-sm hover:bg-hover hover:shadow-soft-md",
         className,
       )}
       {...props}
@@ -75,7 +75,7 @@ export function StitchCard({
       className={cn(
         "stitch-surface rounded-2xl border border-line-card bg-surface shadow-soft-md",
         interactive &&
-          "transition-all duration-300 hover:-translate-y-1 hover:border-highlight/30 hover:shadow-soft-lg",
+          "transition-all duration-300 hover:border-highlight/30 hover:shadow-soft-lg",
         className,
       )}
       {...props}
@@ -109,7 +109,7 @@ export function StitchColorCard({
   return (
     <div
       className={cn(
-        "stitch-color-surface relative isolate overflow-hidden rounded-[1.75rem] p-6 shadow-soft-md transition-all duration-300 hover:-translate-y-1 hover:shadow-soft-lg",
+        "stitch-color-surface relative isolate overflow-hidden rounded-[1.75rem] p-6 shadow-soft-md transition-all duration-300 hover:shadow-soft-lg",
         tone === "pink" && "stitch-card-pink",
         tone === "lilac" && "stitch-card-lilac",
         tone === "yellow" && "stitch-card-yellow",

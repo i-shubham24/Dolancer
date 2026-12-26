@@ -321,9 +321,6 @@ export async function completeDoerSignup(input: {
 }): Promise<void> {
   // FR-DO-003 / FR-DO-018: nothing is recorded as agreed unless the ticks were given.
   if (!consentGiven(input.consent)) throw new Error(CONSENT_REQUIRED);
-  if (!input.portfolioUrl && !input.portfolioFile) {
-    throw new Error("Add at least one work sample: a link or a file.");
-  }
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
     return demoRespond(() => {
@@ -331,7 +328,7 @@ export async function completeDoerSignup(input: {
       demo.profile.country = input.country.toUpperCase();
       demo.profile.whatsapp = input.whatsappE164 ?? input.phoneE164;
       for (const skill of demo.skills) {
-        if (input.subCategories.includes(skillSlug(skill.name))) skill.selected = true;
+        skill.selected = input.subCategories.includes(skillSlug(skill.name));
       }
       if (input.portfolioUrl || input.portfolioFile) {
         demo.portfolio.unshift({

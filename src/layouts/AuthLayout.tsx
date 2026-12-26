@@ -34,9 +34,11 @@ export function AuthLayout() {
           delay: 0.22,
           ease: [0.16, 1, 0.3, 1],
         }}
-        className="auth-form-column flex min-w-0 items-center justify-center px-5 py-6 sm:px-10 lg:min-h-0 lg:overflow-y-auto lg:py-4 z-10"
+        className="auth-form-column flex min-w-0 justify-center overflow-x-hidden overflow-y-auto px-4 py-3 sm:px-8 lg:min-h-0 lg:py-3 z-10"
       >
-        <Outlet />
+        <div className="my-auto flex w-full justify-center">
+          <Outlet />
+        </div>
       </motion.div>
 
       {/* Right Brand Showcase Column (starts centered in front, then slides to the right) */}

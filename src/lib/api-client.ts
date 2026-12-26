@@ -75,6 +75,28 @@ function writeRefreshToken(token: string | null): void {
  */
 let memorySession: AuthSession | null = null;
 
+/**
+ * Non-secret session presence cookie (contains no tokens or PII).
+ * Signals AuthProvider across browser restarts/tabs to probe `GET /auth/me`
+ * when HttpOnly cookie sessions (`AUTH-003`) are enabled on the backend.
+ */
+const SESSION_HINT_COOKIE = "dolancer.logged_in";
+
+export function hasSessionHintCookie(): boolean {
+  if (typeof document === "undefined") return false;
+  return /(?:^|;\s*)dolancer\.logged_in=1(?:;|$)/.test(document.cookie);
+}
+
+function writeSessionHintCookie(active: boolean): void {
+  if (typeof document === "undefined") return;
+  const secureAttr = typeof window !== "undefined" && window.location.protocol === "https:" ? "; Secure" : "";
+  if (active) {
+    document.cookie = `${SESSION_HINT_COOKIE}=1; Path=/; Max-Age=2592000; SameSite=Lax${secureAttr}`;
+  } else {
+    document.cookie = `${SESSION_HINT_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax${secureAttr}`;
+  }
+}
+
 /** True when this tab holds a refresh token, so a reload can restore the session. */
 export function hasRefreshToken(): boolean {
   return Boolean(memorySession?.refreshToken ?? readRefreshToken());
@@ -143,12 +165,14 @@ export function readStoredSession(): AuthSession | null {
 export function setStoredSession(session: AuthSession | null): void {
   memorySession = session;
   writeRefreshToken(session?.refreshToken ?? null);
+  writeSessionHintCookie(Boolean(session));
   notifyAuth(session);
 }
 
 export function clearStoredSession(): void {
   purgeLegacyAuthStorage();
   writeRefreshToken(null);
+  writeSessionHintCookie(false);
   try {
     if (typeof sessionStorage !== "undefined") sessionStorage.removeItem("dolancer.ref");
   } catch {

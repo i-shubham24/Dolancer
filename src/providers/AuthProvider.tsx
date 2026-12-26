@@ -6,6 +6,7 @@ import {
   clearStoredSession,
   getAccessToken,
   hasRefreshToken,
+  hasSessionHintCookie,
   isDoerRole,
   onAuthSessionChange,
   readStoredSession,
@@ -68,9 +69,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
 
     const bootstrap = async () => {
-      // Nothing to restore: no access token in memory and no refresh token in this tab
-      // (the backend has no cookie sessions yet), so skip the round trip that can only 401.
-      if (!getAccessToken() && !hasRefreshToken()) {
+      // Nothing to restore: no access token, no refresh token, and no session hint cookie.
+      if (!getAccessToken() && !hasRefreshToken() && !hasSessionHintCookie()) {
         if (active) {
           setSession(null);
           setLoading(false);
