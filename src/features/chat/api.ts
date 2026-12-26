@@ -1,14 +1,37 @@
-import { ApiError, api } from "@/lib/api-client";
+import { api } from "@/lib/api-client";
 import { isDemo } from "@/lib/demo-mode";
 import { loadDemoData } from "@/lib/demo-load";
-import { fetchProjects } from "@/features/work/api";
-import { taskTitle } from "@/lib/task-title";
-import { withRouteFallback } from "@/lib/backend-capabilities";
 import { normalizeCategorySlug, normalizeProjectStatus } from "@/api/adapters";
-import type { DoerProject } from "@/types/domain";
+import { taskTitle } from "@/lib/task-title";
 import type { ProjectStatus } from "@/types/database";
 
 export type BackendMessageStatus = "sent" | "in_review" | "blocked" | "sending" | "removed";
+
+/** Which thread: "client" (client, experts, coordinator) or "internal" (experts and supervisor). */
+export type ChatChannel = "client" | "internal";
+
+/** Why the composer is off (backend CH-007). */
+export type BlockedReason =
+  | "read_only"
+  | "read_only_role"
+  | "not_coordinator_yet"
+  | "coordinator_handed_over"
+  | "not_started"
+  | "no_open_ticket";
+
+export interface ChannelAccess {
+  canRead: boolean;
+  canSend: boolean;
+  blockedReason: BlockedReason | null;
+}
+
+export interface ChatMeta {
+  readOnly: boolean;
+  channels: Record<ChatChannel, ChannelAccess>;
+}
+
+/** Messages that exist only on this device: being sent, waiting for a connection, or refused. */
+export type LocalSendState = "sending" | "queued" | "failed";
 
 export interface ChatAttachment {
   id: string;
@@ -36,11 +59,13 @@ export interface ChatMessage {
   state?: "pending" | "delivered" | "approved" | "held" | "removed";
   heldReason?: "contact_details" | "identity_reveal" | string | null;
   attachments?: ChatAttachment[];
-}
-
-export interface SendResult {
-  state: "pending" | "delivered" | "held";
-  heldReason?: "contact_details" | "identity_reveal" | string | null;
+  channel?: ChatChannel;
+  /** Echoed back on the doer's own messages; matches an optimistic copy to the server one. */
+  clientMessageId?: string | null;
+  /** Set only on a copy that has not reached the server yet. */
+  local?: LocalSendState;
+  /** A removed own message fading out before it disappears. */
+  fading?: boolean;
 }
 
 export interface InboxThread {
@@ -56,6 +81,80 @@ export interface InboxThread {
   workingDocUrl: string | null;
   last: ChatMessage | null;
   updatedAt: string;
+  /** Unread messages across the threads, from the server's read markers. */
+  unread: number;
+  /** Unread per thread, for the Client and Supervisor tabs. */
+  unreadByChannel: Partial<Record<ChatChannel, number>>;
+}
+
+interface InboxItemDto {
+  projectId: string;
+  projectCode: string;
+  category: string;
+  status: string;
+  channel: ChatChannel;
+  workId?: string;
+  last: { id: string; kind: "message" | "system"; senderLabel: string | null; isOwn: boolean; preview: string; createdAt: string } | null;
+  unreadCount: number;
+  updatedAt: string;
+}
+
+/**
+ * Folds `GET /chat/inbox` rows (one per project and thread) into one conversation per
+ * project, newest activity first. Doers are never sent the client-written title, so a
+ * task is named by its code.
+ */
+export function groupInbox(items: InboxItemDto[]): InboxThread[] {
+  const byProject = new Map<string, InboxThread>();
+  for (const row of items) {
+    const last: ChatMessage | null = row.last
+      ? {
+          id: row.last.id,
+          authorId: "",
+          body: row.last.preview,
+          createdAt: row.last.createdAt,
+          kind: row.last.kind,
+          isOwn: row.last.isOwn,
+          senderLabel: row.last.senderLabel,
+          channel: row.channel,
+        }
+      : null;
+    const thread = byProject.get(row.projectId);
+    if (!thread) {
+      byProject.set(row.projectId, {
+        id: row.projectId,
+        kind: "project",
+        title: `Task ${row.projectCode}`,
+        category: normalizeCategorySlug(row.category),
+        projectId: row.projectId,
+        workId: row.workId ?? null,
+        offerId: null,
+        status: normalizeProjectStatus(row.status),
+        workingDocUrl: null,
+        last,
+        updatedAt: row.updatedAt,
+        unread: row.unreadCount,
+        unreadByChannel: { [row.channel]: row.unreadCount },
+      });
+      continue;
+    }
+    thread.unread += row.unreadCount;
+    thread.unreadByChannel[row.channel] = row.unreadCount;
+    if (row.updatedAt > thread.updatedAt) thread.updatedAt = row.updatedAt;
+    if (last && (!thread.last || last.createdAt > thread.last.createdAt)) thread.last = last;
+  }
+  return [...byProject.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export interface InboxResult {
+  threads: InboxThread[];
+  totalUnread: number;
+}
+
+/** Moves this doer's read marker in one thread forward (never back). */
+export async function markThreadRead(projectId: string, channel: ChatChannel, lastReadMessageId: string): Promise<void> {
+  if (isDemo()) return;
+  await api.post(`/projects/${encodeURIComponent(projectId)}/chat/read`, { channel, lastReadMessageId });
 }
 
 interface AttachmentDto {
@@ -92,6 +191,8 @@ interface InternalMessageDto {
   state?: ChatMessage["state"];
   heldReason?: ChatMessage["heldReason"];
   attachments?: AttachmentDto[];
+  channel?: ChatChannel;
+  clientMessageId?: string | null;
 }
 
 function normalizeState(dto: InternalMessageDto): ChatMessage["state"] {
@@ -180,68 +281,72 @@ export function mapChatMessage(projectId: string, dto: InternalMessageDto): Chat
     state: normalizeState(dto),
     heldReason: dto.heldReason ?? null,
     attachments: (dto.attachments ?? []).map((att) => mapAttachment(projectId, dto.id, att)),
+    channel: dto.channel,
+    clientMessageId: dto.clientMessageId ?? null,
   };
 }
 
-/**
- * Resolve/verify this project's internal supervisor-doer chat (`GET /api/v1/projects/:id/chat`).
- * Returns the projectId used as the conversation key on NestJS & Socket.IO `/chat`.
- */
-export async function fetchThreadId(projectId: string): Promise<string | null> {
-  if (isDemo()) {
-    const { demo, demoRespond, demoThreadId } = await loadDemoData();
-    return demoRespond(() =>
-      demo.projects.some((project) => project.id === projectId || project.projectId === projectId)
-        ? demoThreadId(projectId)
-        : null,
-    );
-  }
+const CHANNEL_PATH: Record<ChatChannel, string> = { client: "messages", internal: "internal-messages" };
 
-  try {
-    await api.get(`/projects/${encodeURIComponent(projectId)}/chat`);
-    return projectId;
-  } catch (cause) {
-    if (cause instanceof ApiError && cause.status === 404) return null;
-    throw cause;
-  }
+interface ChatMetaDto {
+  readOnly?: boolean;
+  channels?: Partial<Record<ChatChannel, { canRead?: boolean; canSend?: boolean; blockedReason?: BlockedReason | null }>>;
 }
 
-export async function fetchMessages(projectId: string): Promise<ChatMessage[]> {
+const DEMO_META: ChatMeta = {
+  readOnly: false,
+  channels: {
+    client: { canRead: false, canSend: false, blockedReason: null },
+    internal: { canRead: true, canSend: true, blockedReason: null },
+  },
+};
+
+/** What this doer may read and send in each thread of a project (`GET /projects/:id/chat`). */
+export async function fetchChatMeta(projectId: string): Promise<ChatMeta> {
+  if (isDemo()) return DEMO_META;
+  const res = await api.get<ChatMetaDto>(`/projects/${encodeURIComponent(projectId)}/chat`);
+  const readOnly = Boolean(res?.readOnly);
+  const access = (c: ChatChannel): ChannelAccess => {
+    const raw = res?.channels?.[c];
+    const canRead = Boolean(raw?.canRead);
+    return {
+      canRead,
+      canSend: canRead && Boolean(raw?.canSend) && !readOnly,
+      blockedReason: raw?.blockedReason ?? (canRead && readOnly ? "read_only" : null),
+    };
+  };
+  return { readOnly, channels: { client: access("client"), internal: access("internal") } };
+}
+
+export const PAGE_SIZE = 50;
+
+export interface MessagePage {
+  messages: ChatMessage[];
+  nextCursor: string | null;
+  hasMore: boolean;
+}
+
+/**
+ * One page of a thread, oldest first: `GET /projects/:id/messages` (client) or
+ * `/internal-messages` (supervisor). Pass `before` (a message id) for older history.
+ */
+export async function fetchThreadPage(
+  projectId: string,
+  channel: ChatChannel,
+  before: string | null = null,
+): Promise<MessagePage> {
   if (isDemo()) {
     const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => demo.messages[projectId] ?? []);
+    return demoRespond(() => ({
+      messages: channel === "internal" ? (demo.messages[projectId] ?? []) : [],
+      nextCursor: null,
+      hasMore: false,
+    }));
   }
-
-  // Follow `nextCursor` back through history (`?before=`), capped so a huge thread
-  // cannot stall the page. The cap is generous: 10 pages of 100.
-  const all: ChatMessage[] = [];
-  let before: string | null = null;
-  for (let page = 0; page < MAX_HISTORY_PAGES; page += 1) {
-    const result = await fetchMessagePage(projectId, { before, limit: 100 });
-    all.unshift(...result.messages);
-    if (!result.nextCursor) break;
-    before = result.nextCursor;
-  }
-  return all.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-}
-
-const MAX_HISTORY_PAGES = 10;
-
-/**
- * One page of `GET /projects/:id/internal-messages?before=&limit=` (`ListMessagesQueryDto`).
- * Response (`chat.service.ts` getHistory): `{ channel, messages (oldest first), hasMore,
- * nextCursor, readOnly, canSend }`. A message that fails to map is skipped.
- */
-export async function fetchMessagePage(
-  projectId: string,
-  options: { before?: string | null; limit?: number } = {},
-): Promise<{ messages: ChatMessage[]; nextCursor: string | null }> {
-  const query = new URLSearchParams();
-  if (options.before) query.set("before", options.before);
-  if (options.limit) query.set("limit", String(options.limit));
-  const qs = query.toString() ? `?${query.toString()}` : "";
-  const res = await api.get<{ messages?: InternalMessageDto[]; nextCursor?: string | null }>(
-    `/projects/${encodeURIComponent(projectId)}/internal-messages${qs}`,
+  const query = new URLSearchParams({ limit: String(PAGE_SIZE) });
+  if (before) query.set("before", before);
+  const res = await api.get<{ messages?: InternalMessageDto[]; nextCursor?: string | null; hasMore?: boolean }>(
+    `/projects/${encodeURIComponent(projectId)}/${CHANNEL_PATH[channel]}?${query.toString()}`,
   );
   const messages = (res?.messages ?? []).flatMap((dto) => {
     try {
@@ -250,44 +355,51 @@ export async function fetchMessagePage(
       return [];
     }
   });
-  return { messages, nextCursor: res?.nextCursor ?? null };
+  return { messages, nextCursor: res?.nextCursor ?? null, hasMore: Boolean(res?.hasMore) };
 }
 
-export async function sendMessage(
+/** Letters, digits, _ and - only, 64 max: what the backend accepts for safe retries. */
+export function newClientMessageId(): string {
+  const rand =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `cm_${rand.replace(/[^A-Za-z0-9_-]/g, "")}`.slice(0, 64);
+}
+
+/**
+ * Sends one message. Resending the same clientMessageId returns the original message
+ * instead of a duplicate, so the outbox can retry safely.
+ */
+export async function postThreadMessage(
   projectId: string,
+  channel: ChatChannel,
   body: string,
-  attachmentIds?: string[],
-): Promise<SendResult> {
+  clientMessageId: string,
+  attachmentIds: string[] = [],
+): Promise<ChatMessage> {
   if (isDemo()) {
-    const { DEMO_USER_ID, demo, demoId, demoRespond } = await loadDemoData();
-    return demoRespond((): SendResult => {
-      (demo.messages[projectId] ??= []).push({
-        id: demoId("message"),
+    const { DEMO_USER_ID, demo, demoRespond } = await loadDemoData();
+    return demoRespond((): ChatMessage => {
+      const message: ChatMessage = {
+        id: clientMessageId,
         authorId: DEMO_USER_ID,
         isOwn: true,
         body: body.trim(),
         createdAt: new Date().toISOString(),
-      });
-      return { state: "delivered" };
+        state: "delivered",
+        channel,
+        clientMessageId,
+      };
+      (demo.messages[projectId] ??= []).push(message);
+      return message;
     });
   }
-
   const dto = await api.post<InternalMessageDto>(
-    `/projects/${encodeURIComponent(projectId)}/internal-messages`,
-    {
-      body: body.trim(),
-      clientMessageId: crypto.randomUUID(),
-      ...(attachmentIds && attachmentIds.length > 0 ? { attachmentIds } : {}),
-    },
+    `/projects/${encodeURIComponent(projectId)}/${CHANNEL_PATH[channel]}`,
+    { body: body.trim(), clientMessageId, ...(attachmentIds.length > 0 ? { attachmentIds } : {}) },
   );
-
-  if (dto?.status === "sending" || dto?.state === "pending") {
-    return { state: "pending" };
-  }
-  const isHeld = dto?.status === "in_review" || dto?.state === "held" || dto?.status === "blocked";
-  return isHeld
-    ? { state: "held", heldReason: dto?.heldReason ?? null }
-    : { state: "delivered" };
+  return mapChatMessage(projectId, dto);
 }
 
 export async function uploadChatAttachment(
@@ -306,15 +418,6 @@ export async function uploadChatAttachment(
   );
 }
 
-export async function fetchAttachments(projectId: string): Promise<ChatAttachment[]> {
-  if (isDemo()) {
-    const { demo, demoRespond } = await loadDemoData();
-    return demoRespond(() => demo.attachments[projectId] ?? []);
-  }
-  const messages = await fetchMessages(projectId);
-  return messages.flatMap((msg) => msg.attachments ?? []);
-}
-
 /**
  * Downloads a protected StreamableFile behind JwtAuthGuard using Authorization: Bearer
  * and returns a short-lived Blob URL.
@@ -328,16 +431,19 @@ export async function fetchAttachmentBlobUrl(projectId: string, attachmentId: st
 }
 
 /**
- * Every conversation the doer has, newest activity first.
+ * Every conversation the doer has, newest activity first, with unread counts from the
+ * server's read markers.
  */
-export async function fetchInbox(): Promise<InboxThread[]> {
+export async function fetchInbox(): Promise<InboxResult> {
   if (isDemo()) {
-    const { demo, demoRespond, demoThreadId } = await loadDemoData();
+    const { DEMO_USER_ID, demo, demoRespond, demoThreadId } = await loadDemoData();
     return demoRespond(() => {
       const lastOf = (threadId: string) => {
         const list = demo.messages[threadId] ?? [];
         return list[list.length - 1] ?? null;
       };
+      const unreadOf = (last: ChatMessage | null) =>
+        last && !last.isOwn && last.authorId !== DEMO_USER_ID && last.kind !== "system" ? 1 : 0;
       const projects: InboxThread[] = demo.projects.map((project) => {
         const id = demoThreadId(project.id);
         const last = lastOf(id);
@@ -353,6 +459,8 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           workingDocUrl: project.workingDocUrl,
           last,
           updatedAt: last?.createdAt ?? project.updatedAt,
+          unread: unreadOf(last),
+          unreadByChannel: { internal: unreadOf(last) },
         };
       });
       const invites: InboxThread[] = demo.invites.map((invite) => {
@@ -369,123 +477,16 @@ export async function fetchInbox(): Promise<InboxThread[]> {
           workingDocUrl: null,
           last,
           updatedAt: last?.createdAt ?? invite.createdAt,
+          unread: unreadOf(last),
+          unreadByChannel: { internal: unreadOf(last) },
         };
       });
-      return [...projects, ...invites].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      const threads = [...projects, ...invites].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return { threads, totalUnread: threads.reduce((n, t) => n + t.unread, 0) };
     });
   }
 
-  const [active, closed, inbox] = await Promise.all([
-    fetchProjects("active"),
-    fetchProjects("closed"),
-    withRouteFallback(
-      "chat-inbox",
-      async () => (await api.get<InboxResponseDto>("/chat/inbox"))?.items ?? [],
-      () => null,
-    ),
-  ]);
-  const projects = [...active, ...closed];
-  if (inbox) return mapInboxThreads(inbox, projects);
-  if (projects.length === 0) return [];
-
-  const chats = await Promise.all(
-    projects.map(async (project) => {
-      try {
-        // Only the newest message is needed for the inbox row, not the whole history.
-        const { messages } = await fetchMessagePage(project.projectId, { limit: 1 });
-        const last = messages[messages.length - 1] ?? null;
-        return { project, last };
-      } catch {
-        return { project, last: null };
-      }
-    }),
-  );
-
-  return chats
-    .map(({ project, last }): InboxThread => ({
-      id: project.projectId,
-      kind: "project",
-      title: taskTitle(project),
-      category: project.category,
-      projectId: project.projectId,
-      workId: project.id,
-      offerId: null,
-      status: project.status,
-      workingDocUrl: project.workingDocUrl,
-      last,
-      updatedAt: last?.createdAt ?? project.updatedAt,
-    }))
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-}
-
-/**
- * `GET /chat/inbox` row (`chat-inbox.service.ts` InboxItem). For a doer the title is
- * always null (BR-001) and `workId` is their own part id. One row per channel.
- */
-export interface InboxItemDto {
-  projectId: string;
-  projectCode?: string;
-  title?: string | null;
-  category?: string;
-  status?: string;
-  channel?: "client" | "internal" | string;
-  last?: {
-    id: string;
-    kind?: "message" | "system";
-    senderLabel?: string | null;
-    isOwn?: boolean;
-    preview?: string;
-    createdAt: string;
-  } | null;
-  unreadCount?: number;
-  updatedAt?: string;
-  workId?: string;
-}
-
-interface InboxResponseDto {
-  items?: InboxItemDto[];
-  totalUnread?: number;
-}
-
-/**
- * Builds the doer inbox from `/chat/inbox` in one request instead of one per project.
- * The doer app's conversation is the internal supervisor thread, so only those rows are
- * used. The doer's own work rows supply the task name and working link; a thread with no
- * matching row (for example a part that was removed) still shows, named by its category.
- */
-export function mapInboxThreads(items: InboxItemDto[], projects: DoerProject[]): InboxThread[] {
-  const byWorkId = new Map(projects.map((project) => [project.id, project]));
-  const byProjectId = new Map(projects.map((project) => [project.projectId, project]));
-  return items
-    .filter((item) => item && typeof item.projectId === "string" && (item.channel ?? "internal") === "internal")
-    .map((item): InboxThread => {
-      const project = (item.workId ? byWorkId.get(item.workId) : undefined) ?? byProjectId.get(item.projectId);
-      const category = project?.category ?? normalizeCategorySlug(item.category);
-      const last: ChatMessage | null = item.last
-        ? {
-            id: item.last.id,
-            authorId: "",
-            body: item.last.preview ?? "",
-            createdAt: item.last.createdAt,
-            kind: item.last.kind === "system" ? "system" : "message",
-            isOwn: Boolean(item.last.isOwn),
-            senderLabel: item.last.senderLabel ?? null,
-            state: "delivered",
-          }
-        : null;
-      return {
-        id: item.projectId,
-        kind: "project",
-        title: project ? taskTitle(project) : taskTitle({ brief: null, category }),
-        category,
-        projectId: item.projectId,
-        workId: item.workId ?? project?.id ?? null,
-        offerId: null,
-        status: project?.status ?? (item.status ? normalizeProjectStatus(item.status) : null),
-        workingDocUrl: project?.workingDocUrl ?? null,
-        last,
-        updatedAt: item.updatedAt ?? last?.createdAt ?? project?.updatedAt ?? new Date(0).toISOString(),
-      };
-    })
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const res = await api.get<{ items?: InboxItemDto[]; totalUnread?: number }>("/chat/inbox");
+  const threads = groupInbox(res?.items ?? []);
+  return { threads, totalUnread: res?.totalUnread ?? threads.reduce((n, t) => n + t.unread, 0) };
 }

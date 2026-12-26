@@ -49,6 +49,18 @@ export function cleanPhone(value: string, max = 20): string {
  * WhatsApp, Telegram, or external chat handles, maintaining two-channel isolation
  * and doer anonymity (PRD BR-014, §13).
  */
+/** Shown under the composer while a draft looks like it has contact details. */
+export const CONTACT_HINT = "Messages with contact details are checked before delivery.";
+
+/**
+ * True when a draft looks like it carries an email, a phone number or an outside
+ * chat link. Only a hint: the server screens every message and holds these for a
+ * supervisor, so the doer is told, never stopped.
+ */
+export function looksLikeContactInfo(text: string): boolean {
+  return checkDisallowedContactInfo(text) !== null;
+}
+
 export function checkDisallowedContactInfo(text: string): string | null {
   if (!text) return null;
   // Emails

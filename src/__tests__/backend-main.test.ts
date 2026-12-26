@@ -34,7 +34,7 @@ import {
 import { fetchGateState, fetchProfile } from "@/features/dashboard/api";
 import { fetchSkills, localCategories } from "@/features/skills/api";
 import { fetchLevel, fetchPortfolio } from "@/features/profile/api";
-import { fetchInbox, fetchMessagePage, mapInboxThreads } from "@/features/chat/api";
+import { fetchInbox, fetchThreadPage, groupInbox } from "@/features/chat/api";
 import { fetchPool } from "@/features/pool/api";
 import { fetchResume } from "@/features/resume/api";
 import { fetchKycStatus } from "@/features/verification/api";
@@ -483,7 +483,6 @@ describe("chat on main: inbox, history, socket errors", () => {
   const inboxItem = (channel: "internal" | "client") => ({
     projectId: WORK_ITEM.projectId,
     projectCode: "AX-000123",
-    title: null,
     category: "GRAPHIC_DESIGN",
     status: "in_progress",
     channel,
@@ -493,32 +492,32 @@ describe("chat on main: inbox, history, socket errors", () => {
     workId: WORK_ITEM.id,
   });
 
-  it("builds the inbox from GET /chat/inbox, internal threads only", async () => {
+  it("builds the inbox from GET /chat/inbox", async () => {
     const calls = stubBackend([
-      { method: "GET", path: "/doer/projects", body: { items: [WORK_ITEM], nextCursor: null } },
       { method: "GET", path: "/chat/inbox", body: { items: [inboxItem("client"), inboxItem("internal")], totalUnread: 2 } },
     ]);
     signIn();
-    const threads = await fetchInbox();
-    expect(threads).toHaveLength(1);
-    expect(threads[0]!).toEqual(
+    const inbox = await fetchInbox();
+    expect(inbox.threads).toHaveLength(1);
+    expect(inbox.totalUnread).toBe(2);
+    expect(inbox.threads[0]!).toEqual(
       expect.objectContaining({
         id: WORK_ITEM.projectId,
         projectId: WORK_ITEM.projectId,
         workId: WORK_ITEM.id,
-        title: "Three logo concepts",
-        workingDocUrl: "https://docs.example/doc",
+        title: "Task AX-000123",
+        unread: 2,
       }),
     );
-    expect(threads[0]!.last).toEqual(expect.objectContaining({ body: "Please share the draft", senderLabel: "Supervisor", isOwn: false }));
+    expect(inbox.threads[0]!.last).toEqual(expect.objectContaining({ body: "Please share the draft", senderLabel: "Supervisor", isOwn: false }));
     // One inbox call instead of one history call per project.
     expect(calls.some((c) => c.path.endsWith("/internal-messages"))).toBe(false);
   });
 
-  it("a thread with no matching work row is named by its category", () => {
-    const [thread = null] = mapInboxThreads([{ ...inboxItem("internal"), workId: undefined, category: "CONTENT_WRITING" }], []);
+  it("normalizes category and status when grouping inbox rows", () => {
+    const [thread = null] = groupInbox([{ ...inboxItem("internal"), workId: undefined, category: "CONTENT_WRITING" }]);
     expect(thread?.category).toBe("writing");
-    expect(thread?.title).toBe("writing task");
+    expect(thread?.title).toBe("Task AX-000123");
     expect(thread?.status).toBe("in_progress");
   });
 
@@ -550,8 +549,8 @@ describe("chat on main: inbox, history, socket errors", () => {
       },
     ]);
     signIn();
-    const page = await fetchMessagePage(WORK_ITEM.projectId, { limit: 100 });
-    expect(new URLSearchParams(calls[0]!.search).get("limit")).toBe("100");
+    const page = await fetchThreadPage(WORK_ITEM.projectId, "internal");
+    expect(new URLSearchParams(calls[0]!.search).get("limit")).toBe("50");
     expect(page.nextCursor).toBe("m-1");
     expect(page.messages[0]!).toEqual(expect.objectContaining({ senderLabel: "Supervisor", state: "delivered" }));
     expect(page.messages[0]!.attachments?.[0]).toEqual(expect.objectContaining({ filename: "brief.pdf", mimeType: "application/pdf" }));

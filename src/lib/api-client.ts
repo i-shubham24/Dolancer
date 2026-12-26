@@ -294,9 +294,8 @@ async function executeRefresh(): Promise<string | null> {
 
     setStoredSession({
       accessToken: payload.accessToken,
-      // The backend answers refresh with `{ accessToken }` only and keeps the same refresh
-      // token valid, so the one just sent is kept (after a reload it is not in memory).
-      refreshToken: payload.refreshToken ?? refreshToken,
+      // The backend does not rotate refresh tokens: keep the one just used.
+      refreshToken: payload.refreshToken ?? refreshToken ?? null,
       user,
     });
     return payload.accessToken;

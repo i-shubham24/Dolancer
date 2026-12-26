@@ -8,9 +8,9 @@ import { SupervisorAvatar } from "@/components/app/SupervisorAvatar";
 import { cn } from "@/lib/cn";
 import { isActiveStatus, statusDisplay } from "@/lib/status";
 import { useAuth } from "@/providers/AuthProvider";
-import { isUnread, useChatReadStore } from "@/stores/useChatReadStore";
 import { formatDayShort } from "@/features/calendar/dates";
 import { Conversation } from "@/features/chat/Conversation";
+import { ProjectChat } from "@/features/chat/ChatPanel";
 import type { InboxThread } from "@/features/chat/api";
 import { OfferBubble } from "./OfferBubble";
 import { useInbox } from "./queries";
@@ -115,7 +115,7 @@ function ThreadHeader({ thread }: { thread: InboxThread }) {
       <div className="min-w-0 flex-1">
         <h2 className="truncate text-[15px] font-extrabold tracking-[-0.02em]">{thread.title}</h2>
         <p className="truncate text-[11.5px] font-semibold text-ink-muted">
-          Supervisor · {thread.kind === "invite" ? "New work for you" : status?.label ?? "Task"}
+          {thread.kind === "invite" ? "New work for you" : status?.label ?? "Task"}
         </p>
       </div>
       {thread.kind === "project" && thread.workId ? (
@@ -142,15 +142,13 @@ export function MessagesPage() {
   const navigate = useNavigate();
   const { user } = useAuth();
   const inbox = useInbox();
-  const since = useChatReadStore((state) => state.since);
-  const readAt = useChatReadStore((state) => state.readAt);
   const [query, setQuery] = useState("");
   const [tabChoice, setTabChoice] = useState<Tab | null>(null);
 
-  const threads = useMemo(() => inbox.data ?? [], [inbox.data]);
+  const threads = useMemo(() => inbox.data?.threads ?? [], [inbox.data]);
   const selected = threads.find((thread) => thread.id === threadId) ?? null;
   const tab: Tab = tabChoice ?? selected?.kind ?? "project";
-  const unread = (thread: InboxThread) => isUnread(thread, user?.id, { since, readAt });
+  const unread = (thread: InboxThread) => thread.unread > 0;
 
   // On a wide screen, open the newest conversation rather than an empty pane.
   useEffect(() => {
@@ -297,16 +295,29 @@ export function MessagesPage() {
       <div className={cn("min-h-0 min-w-0 flex-col", selected ? "flex" : "hidden md:flex")}>
         {selected ? (
           <div className="flex h-full min-h-0 flex-col">
-            <Conversation
-              key={selected.id}
-              threadId={selected.id}
-              header={<ThreadHeader thread={selected} />}
-              label={`Chat about ${selected.title}`}
-              fill
-              className="h-full min-h-0 rounded-none shadow-none ring-0 hover:shadow-none"
-              emptyText={selected.kind === "invite" ? "Ask your supervisor anything about this work." : undefined}
-              renderOffer={(offerId) => <OfferBubble offerId={offerId} />}
-            />
+            {selected.kind === "project" && selected.projectId ? (
+              <ProjectChat
+                key={selected.id}
+                projectId={selected.projectId}
+                header={() => <ThreadHeader thread={selected} />}
+                unread={selected.unreadByChannel}
+                label={`Chat about ${selected.title}`}
+                fill
+                className="h-full min-h-0 rounded-none shadow-none ring-0 hover:shadow-none"
+                renderOffer={(offerId) => <OfferBubble offerId={offerId} />}
+              />
+            ) : (
+              <Conversation
+                key={selected.id}
+                threadId={selected.id}
+                header={<ThreadHeader thread={selected} />}
+                label={`Chat about ${selected.title}`}
+                fill
+                className="h-full min-h-0 rounded-none shadow-none ring-0 hover:shadow-none"
+                emptyText="Ask your supervisor anything about this work."
+                renderOffer={(offerId) => <OfferBubble offerId={offerId} />}
+              />
+            )}
           </div>
         ) : (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
